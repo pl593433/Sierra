@@ -1,0 +1,14 @@
+# Quantitative Mathematics Validation Log
+
+## Final Verification (Phase 12)
+
+- **Quant test suite**: `.venv/bin/python -m unittest discover -s tests -p 'test_quant*.py' -v`
+  - **41/41 tests passed** across Phases 00–12 & Batches 1–4:
+    - `tests/test_quant_core_math.py` & `tests/test_quant_batch1.py` (progressions, sets, asymptotic growth, sparse CSR CG, Taylor, 2D/improper/Richardson integrals, 1D FEM Poisson, IEEE-754 diagnostics, MILP branch-and-bound, SQP, Bayesian Optimization, GA, bimatrix Nash, optimal stopping, VOI, progressions/poly/complex/logic/graph/recurrence/LA/autodiff/symbolic/ODE/PDE/root-find/splines/quadrature)
+    - `tests/test_quant_probability_stats.py` & `tests/test_quant_batch2.py` (probability bounds, Bayes, MGF/CF, multinomial, extended distributions including Skew-t & Levy alpha-stable, GEV block maxima, 3D D-vine copula & Gaussian copula sim, EVT POT GPD, Esscher, polynomial/GLM Poisson-Gamma/ANCOVA/GMM/White tests, regularized/logistic/quantile/Huber regressions, VIF, block bootstrap, jackknife, KDE, Fokker-Planck PDE, importance/rejection/Gibbs/HMC/bootstrap particle filter, compound Poisson/VG/Cox)
+    - `tests/test_quant_stochastic.py`, `tests/test_quant_optimization_finance.py`
+    - `tests/test_quant_econometrics_signal.py`, `tests/test_quant_derivatives.py`, & `tests/test_quant_batch3.py` (SARIMAX, VECM, FIGARCH, EKF/UKF, seasonal decompose, dynamic factor PCA, approximate/differential entropy, Laplace/Z-transform, Bates SVJ, Variance Gamma, Dupire local vol, American PSOR PDE, Bachelier IV, SSVI calendar/butterfly arbitrage, forward vol, realized kernels, plus all base econometric & derivative modules)
+    - `tests/test_quant_strategies_hft.py`, `tests/test_quant_risk_portfolio_fi.py`, `tests/test_quant_ml_backtesting.py`, & `tests/test_quant_batch4.py` (momentum/carry ranking, Glosten-Milgrom Bayesian spreads, Lee-Ready with `DATA_REQUIRED` guard, Epps async correlation curve, isolated offline LOB matcher `simulation_only`, reverse stress test, liquidity-adjusted VaR, incremental VaR, robust turnover-constrained MVO `hypothetical_only`, YTC, KRD, Hull-White analytical zero-coupon bond options, Svensson calibration, Arrow-Debreu SDF, RBF dual SVM, MLP backprop, scaled dot-product attention, multidimensional GMM EM, tabular Q-learning, bootstrap bias-variance, breakout/reversal probabilities with `PROBABILITY_UNAVAILABLE` guard, parameter sensitivity grid, causal regime attribution, survivorship bias check)
+    - `tests/test_quant_integration.py` (`action_loader` discovery & dispatch of `quant_math`, `quant_models`, `quant_registry`, strict read-only `financial_policy` allowlist & execution denial, persisted JSON registries)
+- **Existing financial regression suite**: `.venv/bin/python -m unittest discover -s tests -p 'test_finan*.py' -v`
+  - **165/165 tests passed**.

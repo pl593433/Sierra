@@ -1,0 +1,1543 @@
+{
+  "domains": [
+    {
+      "domain_id": 1,
+      "name": "Fundamental Mathematics"
+    },
+    {
+      "domain_id": 2,
+      "name": "Linear Algebra"
+    },
+    {
+      "domain_id": 3,
+      "name": "Calculus and Differential Equations"
+    },
+    {
+      "domain_id": 4,
+      "name": "Numerical Analysis"
+    },
+    {
+      "domain_id": 5,
+      "name": "Probability Theory"
+    },
+    {
+      "domain_id": 6,
+      "name": "Probability Distributions"
+    },
+    {
+      "domain_id": 7,
+      "name": "Advanced Probability and Measure Theory"
+    },
+    {
+      "domain_id": 8,
+      "name": "Statistics and Statistical Inference"
+    },
+    {
+      "domain_id": 9,
+      "name": "Stochastic Processes and Stochastic Calculus"
+    },
+    {
+      "domain_id": 10,
+      "name": "Mathematical Optimization"
+    },
+    {
+      "domain_id": 11,
+      "name": "Financial Mathematics"
+    },
+    {
+      "domain_id": 12,
+      "name": "Econometrics and Time-Series Mathematics"
+    },
+    {
+      "domain_id": 13,
+      "name": "Signal Processing and Information Theory"
+    },
+    {
+      "domain_id": 14,
+      "name": "Derivatives Pricing Mathematics"
+    },
+    {
+      "domain_id": 15,
+      "name": "Volatility Mathematics"
+    },
+    {
+      "domain_id": 16,
+      "name": "Quantitative Strategy Mathematics"
+    },
+    {
+      "domain_id": 17,
+      "name": "Market Microstructure and HFT Mathematics"
+    },
+    {
+      "domain_id": 18,
+      "name": "Risk Mathematics"
+    },
+    {
+      "domain_id": 19,
+      "name": "Portfolio Mathematics"
+    },
+    {
+      "domain_id": 20,
+      "name": "Fixed Income, Credit and Interest-Rate Mathematics"
+    },
+    {
+      "domain_id": 21,
+      "name": "Simulation and Computational Probability"
+    },
+    {
+      "domain_id": 22,
+      "name": "Game Theory and Decision Mathematics"
+    },
+    {
+      "domain_id": 23,
+      "name": "Machine Learning Mathematics"
+    },
+    {
+      "domain_id": 24,
+      "name": "Forecasting and Probability Mathematics"
+    },
+    {
+      "domain_id": 25,
+      "name": "Backtesting and Performance Mathematics"
+    }
+  ],
+  "capabilities": [
+    {
+      "capability_id": "QM-01-01",
+      "domain_id": 1,
+      "domain": "Fundamental Mathematics",
+      "topic": "Arithmetic, ratios, percentages, progressions, complex & logic",
+      "definition": "Exact rational/decimal arithmetic, AP/GP series, polynomial roots, complex numbers, set & propositional logic.",
+      "equation": "a_n = a_0 + n*d; S_n = a_0*(1-r^n)/(1-r); sum(c_k x^k) = 0",
+      "location": "core/quant_core_math.py",
+      "inputs": [
+        "operation",
+        "parameters"
+      ],
+      "output_schema": [
+        "value/roots/series/truth_table"
+      ],
+      "assumptions": [
+        "Finite IEEE-754 or bounded integer inputs"
+      ],
+      "numerical_method": "Exact integer/Fraction/cmath & numpy.roots",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_core_math.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Polynomial degree bounded for numerical root stability.",
+      "financial_applications": [
+        "Compounding",
+        "Payoff ratios",
+        "Discrete state counting"
+      ]
+    },
+    {
+      "capability_id": "QM-01-02",
+      "domain_id": 1,
+      "domain": "Fundamental Mathematics",
+      "topic": "Combinatorics (permutations and combinations)",
+      "definition": "Exact binomial coefficients and k-permutations.",
+      "equation": "C(n,k) = n! / (k!(n-k)!); P(n,k) = n! / (n-k)!",
+      "location": "core/financial_statistics.py:combinatorics",
+      "inputs": [
+        "n",
+        "k"
+      ],
+      "output_schema": [
+        "combinations",
+        "permutations"
+      ],
+      "assumptions": [
+        "0 <= k <= n <= 500"
+      ],
+      "numerical_method": "math.comb / math.perm",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_statistics.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Bounded to n <= 500.",
+      "financial_applications": [
+        "Binomial trees",
+        "Multiple testing combinations",
+        "Bootstrap counts"
+      ]
+    },
+    {
+      "capability_id": "QM-01-03",
+      "domain_id": 1,
+      "domain": "Fundamental Mathematics",
+      "topic": "Graph theory, recurrence relations & asymptotic comparison",
+      "definition": "Shortest paths (Dijkstra), reachability, topological sort, linear recurrences and complexity growth ratios.",
+      "equation": "d(v) = min(d(v), d(u) + w(u,v)); x_n = sum c_i x_{n-i}",
+      "location": "core/quant_core_math.py",
+      "inputs": [
+        "edges/coefficients",
+        "start/initial"
+      ],
+      "output_schema": [
+        "distances/path/terms"
+      ],
+      "assumptions": [
+        "Non-negative edge weights for Dijkstra",
+        "DAG for topological sort"
+      ],
+      "numerical_method": "Dijkstra heap & DP recurrence",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_core_math.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Finite graph size up to 512 nodes.",
+      "financial_applications": [
+        "Currency arbitrage graph checks",
+        "HRP tree clustering",
+        "Dynamic programming"
+      ]
+    },
+    {
+      "capability_id": "QM-02-01",
+      "domain_id": 2,
+      "domain": "Linear Algebra",
+      "topic": "Core matrix arithmetic, SVD, QR, Cholesky, symmetric eigen, solve",
+      "definition": "Matrix multiplication, transpose, SVD, QR, Cholesky, symmetric eigh, and linear solve.",
+      "equation": "A = U Sigma V^T; A = Q R; A = L L^T; A x = b",
+      "location": "core/financial_statistics.py:matrix_operation",
+      "inputs": [
+        "method",
+        "matrix",
+        "other/vector"
+      ],
+      "output_schema": [
+        "factors/solution"
+      ],
+      "assumptions": [
+        "Matrix <= 64x64",
+        "Symmetric PD for Cholesky"
+      ],
+      "numerical_method": "LAPACK via numpy.linalg",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_statistics.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Square check & 64x64 limit.",
+      "financial_applications": [
+        "Factor regression",
+        "Covariance decomposition"
+      ]
+    },
+    {
+      "capability_id": "QM-02-02",
+      "domain_id": 2,
+      "domain": "Linear Algebra",
+      "topic": "Extended linear algebra (determinant, rank, pinv, LU, norms, projections, PCA, ICA, shrinkage, nearest PSD)",
+      "definition": "Full matrix diagnostics, Moore-Penrose pseudoinverse, LU, orthogonal projection, PCA, FastICA, Ledoit-Wolf shrinkage, Higham nearest PSD.",
+      "equation": "A^+ = V Sigma^+ U^T; min ||A - X||_F s.t. X >= 0",
+      "location": "core/quant_core_math.py",
+      "inputs": [
+        "matrix",
+        "operation"
+      ],
+      "output_schema": [
+        "decomposition/projection/factors/psd_matrix"
+      ],
+      "assumptions": [
+        "Real finite matrices",
+        "Centered observations for PCA/ICA"
+      ],
+      "numerical_method": "SVD/QR/Higham alternating projections",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_core_math.py",
+      "validation_status": "VALIDATED",
+      "limitations": "ICA convergence depends on non-Gaussianity.",
+      "financial_applications": [
+        "Covariance repair",
+        "Statistical factor models",
+        "Portfolio optimization"
+      ]
+    },
+    {
+      "capability_id": "QM-03-01",
+      "domain_id": 3,
+      "domain": "Calculus and Differential Equations",
+      "topic": "Calculus, automatic differentiation, Jacobians, Hessians, ODEs & PDEs",
+      "definition": "Forward-mode dual-number AD, finite-difference gradients/Jacobians/Hessians, Taylor expansions, RK4/RK45 ODEs, 1D Heat/Diffusion Crank-Nicolson PDE.",
+      "equation": "du/dt = alpha d^2u/dx^2; f(x+e eps) = f(x) + f'(x) eps",
+      "location": "core/quant_core_math.py",
+      "inputs": [
+        "expression/function/grid",
+        "point/bounds"
+      ],
+      "output_schema": [
+        "derivatives/jacobian/hessian/solution"
+      ],
+      "assumptions": [
+        "Smoothness on evaluation domain",
+        "Grid CFL/stability conditions"
+      ],
+      "numerical_method": "Dual numbers, central differences, RK45, Crank-Nicolson tridiagonal solver",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_core_math.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Supports expression AST and callable vectors; no full CAS rewrite.",
+      "financial_applications": [
+        "Option sensitivities",
+        "Black-Scholes PDE",
+        "Optimization gradients"
+      ]
+    },
+    {
+      "capability_id": "QM-04-01",
+      "domain_id": 4,
+      "domain": "Numerical Analysis",
+      "topic": "Numerical quadrature (composite trapezoid, Simpson, Gauss-Legendre, adaptive)",
+      "definition": "Deterministic numerical integration with error diagnostics.",
+      "equation": "integral_a^b f(x) dx approx sum w_i f(x_i)",
+      "location": "core/financial_statistics.py:numerical_integral + core/quant_core_math.py",
+      "inputs": [
+        "values/expression",
+        "coordinates/bounds"
+      ],
+      "output_schema": [
+        "integral",
+        "error_estimate",
+        "subdivisions"
+      ],
+      "assumptions": [
+        "Bounded smooth integrand on [a,b]"
+      ],
+      "numerical_method": "Composite trapezoid, Simpson, Gauss-Legendre, adaptive Simpson",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_statistics.py + tests/test_quant_core_math.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Smooth bounded integrands on finite intervals.",
+      "financial_applications": [
+        "Characteristic-function option pricing",
+        "Expected value integration"
+      ]
+    },
+    {
+      "capability_id": "QM-04-02",
+      "domain_id": 4,
+      "domain": "Numerical Analysis",
+      "topic": "Root finding & splines (Bisection, Newton-Raphson, Secant, Brent, Fixed-point, Cubic Spline)",
+      "definition": "1D root solvers with convergence status, iteration count, tolerance and residual; natural cubic spline interpolation.",
+      "equation": "f(x*) = 0; S_i(x) piecewise cubic C^2",
+      "location": "core/quant_core_math.py",
+      "inputs": [
+        "expression",
+        "bracket/x0",
+        "tolerance"
+      ],
+      "output_schema": [
+        "root",
+        "converged",
+        "iterations",
+        "residual"
+      ],
+      "assumptions": [
+        "Sign change on bracket for Bisection/Brent",
+        "Nonzero derivative for Newton"
+      ],
+      "numerical_method": "Brent/Newton/Secant/Bisection/Thomas tridiagonal spline",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_core_math.py",
+      "validation_status": "VALIDATED",
+      "limitations": "1D scalar functions and monotone spline knots.",
+      "financial_applications": [
+        "Implied volatility",
+        "Yield-to-maturity",
+        "Term-structure interpolation"
+      ]
+    },
+    {
+      "capability_id": "QM-05-01",
+      "domain_id": 5,
+      "domain": "Probability Theory",
+      "topic": "Discrete Bayes, conditional probability tables & Beta-Bernoulli updating",
+      "definition": "Empirical joint/marginal/conditional probability, mutual information, Bayes hypothesis posterior, conjugate Beta update.",
+      "equation": "P(H_i|E) = P(H_i)P(E|H_i) / sum_j P(H_j)P(E|H_j)",
+      "location": "core/financial_statistics.py + core/financial_analysis.py",
+      "inputs": [
+        "counts/priors/likelihoods"
+      ],
+      "output_schema": [
+        "posterior/probabilities/entropy"
+      ],
+      "assumptions": [
+        "Mutually exclusive exhaustive hypotheses"
+      ],
+      "numerical_method": "Exact summation",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_statistics.py + tests/test_financial_analysis.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Discrete finite hypotheses only.",
+      "financial_applications": [
+        "Signal updating",
+        "Hit-rate estimation"
+      ]
+    },
+    {
+      "capability_id": "QM-05-02",
+      "domain_id": 5,
+      "domain": "Probability Theory",
+      "topic": "Probability inequalities, conjugate Normal/Dirichlet Bayes, MGF/CF & calibration",
+      "definition": "Markov, Chebyshev, Jensen, Hoeffding, Chernoff bounds; Normal-Normal & Dirichlet updates; empirical MGF/CF; reliability calibration.",
+      "equation": "P(|X - mu| >= k sigma) <= 1/k^2; P(X >= a) <= E[X]/a",
+      "location": "core/quant_probability.py",
+      "inputs": [
+        "parameters/samples"
+      ],
+      "output_schema": [
+        "bound/posterior/mgf/calibration"
+      ],
+      "assumptions": [
+        "Moment existence as required by bound"
+      ],
+      "numerical_method": "Closed-form bounds and empirical/conjugate updates",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_probability_stats.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Bounds are conservative by design.",
+      "financial_applications": [
+        "Tail risk bounds",
+        "Probability calibration",
+        "Bayesian parameter updating"
+      ]
+    },
+    {
+      "capability_id": "QM-06-01",
+      "domain_id": 6,
+      "domain": "Probability Distributions",
+      "topic": "Core probability distributions (19 existing families)",
+      "definition": "Bernoulli, Binomial, Hypergeometric, Geometric, Poisson, Negative Binomial, Normal, Lognormal, Uniform, Exponential, Weibull, Cauchy, Pareto, Gamma, Beta, Student-t, Chi-square, F, Empirical.",
+      "equation": "f_X(x), F_X(x), S_X(x), Q_X(p)",
+      "location": "core/financial_distributions.py",
+      "inputs": [
+        "name",
+        "params",
+        "points/probabilities/size"
+      ],
+      "output_schema": [
+        "pdf/pmf/cdf/survival/quantile/samples/mle"
+      ],
+      "assumptions": [
+        "Valid support & IID for MLE"
+      ],
+      "numerical_method": "Closed-form + NumPy RNG",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_statistics.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Extended CDF/quantile/GoF provided via core/quant_probability.py.",
+      "financial_applications": [
+        "Return modelling",
+        "Tail risk",
+        "Monte Carlo"
+      ]
+    },
+    {
+      "capability_id": "QM-06-02",
+      "domain_id": 6,
+      "domain": "Probability Distributions",
+      "topic": "Extended distributions, full CDF/quantile/moments & goodness-of-fit",
+      "definition": "Complete CDF/SF/quantile/moments/KS-GoF plus Multivariate Normal/t, Discrete Uniform, Beta-Binomial, Logistic, Laplace, Rayleigh, Gumbel, Frechet, GEV, GPD, Inverse Gaussian, Inverse Gamma, Skew-Normal, Mixture, Truncated.",
+      "equation": "F(x) = P(X <= x); D_n = sup_x |F_n(x) - F(x)|",
+      "location": "core/quant_probability.py",
+      "inputs": [
+        "name",
+        "params",
+        "points/probabilities/observations"
+      ],
+      "output_schema": [
+        "pdf/cdf/sf/quantile/moments/gof"
+      ],
+      "assumptions": [
+        "Valid distribution parameters"
+      ],
+      "numerical_method": "Regularized incomplete beta/gamma, Brent quantile inversion, Cholesky MVN/MVT, KS test",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_probability_stats.py",
+      "validation_status": "VALIDATED",
+      "limitations": "General alpha-stable closed-form CDF omitted without SciPy; extreme value & skewed families covered.",
+      "financial_applications": [
+        "Extreme value tail risk",
+        "Fat-tailed returns",
+        "Credit/severity modelling"
+      ]
+    },
+    {
+      "capability_id": "QM-07-01",
+      "domain_id": 7,
+      "domain": "Advanced Probability and Measure Theory",
+      "topic": "Copulas, Extreme Value Theory & Radon-Nikodym tilting",
+      "definition": "Gaussian, Student-t, Clayton, Gumbel, Frank copulas with tail dependence; POT GPD & GEV EVT; Esscher change of measure.",
+      "equation": "C(u,v); lambda_U = lim_{u->1} P(V>u|U>u)",
+      "location": "core/quant_probability.py",
+      "inputs": [
+        "copula/method",
+        "params",
+        "u_v/exceedances"
+      ],
+      "output_schema": [
+        "density/cdf/tail_dependence/evt_quantiles/samples"
+      ],
+      "assumptions": [
+        "IID or declustered exceedances for EVT"
+      ],
+      "numerical_method": "Archimedean generators, Cholesky copula sampling, PWM for EVT",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_probability_stats.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Bivariate parametric copulas and univariate POT/GEV.",
+      "financial_applications": [
+        "Multi-asset tail dependence",
+        "Portfolio stress",
+        "Esscher option pricing"
+      ]
+    },
+    {
+      "capability_id": "QM-07-02",
+      "domain_id": 7,
+      "domain": "Advanced Probability and Measure Theory",
+      "topic": "Measure-theoretic axioms (sigma-algebras, Lebesgue integration, convergence modes, filtrations)",
+      "definition": "Structured theoretical definitions for sigma-algebras, measurable functions, dominated/monotone convergence, and Radon-Nikodym theorem.",
+      "equation": "P(A) >= 0; P(Omega)=1; dQ/dP = Z",
+      "location": "core/quant_registry.py",
+      "inputs": [
+        "query"
+      ],
+      "output_schema": [
+        "definition/equation/assumptions"
+      ],
+      "assumptions": [
+        "Abstract measure-theoretic axioms"
+      ],
+      "numerical_method": "Theoretical reference entry",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "KNOWLEDGE_ONLY",
+      "test_coverage": "tests/test_quant_integration.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Abstract proofs are non-numeric; computational realizations live in QM-07-01.",
+      "financial_applications": [
+        "Risk-neutral pricing foundations",
+        "Filtration conditioning"
+      ]
+    },
+    {
+      "capability_id": "QM-08-01",
+      "domain_id": 8,
+      "domain": "Statistics and Statistical Inference",
+      "topic": "Descriptive stats, correlations, OLS, bootstrap, permutation, z-test, multiple testing",
+      "definition": "Mean, median, mode, variance, skew, kurtosis, IQR/z outliers, Pearson/Spearman/Kendall/partial corr, OLS, bootstrap mean, permutation diff, Bonferroni/Holm/BH, z-test.",
+      "equation": "beta_hat = (X^T X)^(-1) X^T y",
+      "location": "core/financial_statistics.py",
+      "inputs": [
+        "values",
+        "features/paired_values"
+      ],
+      "output_schema": [
+        "summary/coefficients/p_values/intervals"
+      ],
+      "assumptions": [
+        "IID / linear model assumptions"
+      ],
+      "numerical_method": "Centered dot products, QR/lstsq, RNG resampling",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_statistics.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Extended tests/regressions live in QM-08-02.",
+      "financial_applications": [
+        "Exploratory return analysis",
+        "Factor correlation",
+        "Multiple testing control"
+      ]
+    },
+    {
+      "capability_id": "QM-08-02",
+      "domain_id": 8,
+      "domain": "Statistics and Statistical Inference",
+      "topic": "Extended inference (t/F/ANOVA, Ridge/Lasso/ElasticNet, Logistic, Quantile, Huber, VIF, BP, JB, Block Bootstrap, Power)",
+      "definition": "Complete parametric/nonparametric hypothesis tests, regularized & generalized linear regressions, diagnostic tests, KDE, and block bootstrap/jackknife.",
+      "equation": "min ||y - Xb||^2 + lambda*(alpha ||b||_1 + (1-alpha)/2 ||b||_2^2)",
+      "location": "core/quant_statistics.py",
+      "inputs": [
+        "method",
+        "data/target/features"
+      ],
+      "output_schema": [
+        "test_stat/p_value/coefficients/diagnostics"
+      ],
+      "assumptions": [
+        "Sufficient sample size and non-degenerate design"
+      ],
+      "numerical_method": "IRLS, coordinate descent, QR, Gaussian KDE, moving-block bootstrap",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_probability_stats.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Regularization alpha supplied by caller.",
+      "financial_applications": [
+        "Factor shrinkage",
+        "Default classification",
+        "Regression diagnostics"
+      ]
+    },
+    {
+      "capability_id": "QM-09-01",
+      "domain_id": 9,
+      "domain": "Stochastic Processes and Stochastic Calculus",
+      "topic": "Brownian, GBM, OU simulation & Markov transitions",
+      "definition": "Seeded Brownian motion, GBM, exact-discretization OU path simulation; empirical Markov transition counts.",
+      "equation": "dS = mu S dt + sigma S dW; dX = kappa(theta - X)dt + sigma dW",
+      "location": "core/financial_timeseries.py:simulate_process + core/financial_econometrics.py:markov_transitions",
+      "inputs": [
+        "process",
+        "initial",
+        "horizon",
+        "steps",
+        "paths",
+        "seed"
+      ],
+      "output_schema": [
+        "terminal_mean/sd/quantiles/threshold_prob"
+      ],
+      "assumptions": [
+        "Constant known parameters; synthetic simulation"
+      ],
+      "numerical_method": "Vectorized NumPy RNG",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_timeseries.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Extended processes live in QM-09-02.",
+      "financial_applications": [
+        "Synthetic stress paths",
+        "Regime transition counts"
+      ]
+    },
+    {
+      "capability_id": "QM-09-02",
+      "domain_id": 9,
+      "domain": "Stochastic Processes and Stochastic Calculus",
+      "topic": "Extended stochastic processes, SDE solvers, HMM, Hawkes, first-passage & Ito calculus",
+      "definition": "CTMC matrix exp, HMM forward/Viterbi, Hawkes intensity & simulation, Merton jump-diffusion, Heston SV, fBM, Euler-Maruyama & Milstein SDEs, first-passage target-before-stop probabilities.",
+      "equation": "P(hit U before L) = (1 - (L/S0)^alpha) / (1 - (L/U)^alpha)",
+      "location": "core/quant_stochastic.py",
+      "inputs": [
+        "process/sde/hmm/transitions",
+        "params",
+        "seed"
+      ],
+      "output_schema": [
+        "paths/probabilities/states/diagnostics"
+      ],
+      "assumptions": [
+        "Stationary known parameters for analytical barrier formulas"
+      ],
+      "numerical_method": "Matrix exponential, Cholesky fBM, Ogata thinning, Milstein scheme",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_stochastic.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Theoretical stochastic models; not empirically fitted live forecasts.",
+      "financial_applications": [
+        "Target vs stop-loss hitting odds",
+        "Order arrival intensity",
+        "Stochastic vol simulation"
+      ]
+    },
+    {
+      "capability_id": "QM-10-01",
+      "domain_id": 10,
+      "domain": "Mathematical Optimization",
+      "topic": "Mathematical optimization suite (LP, QP, BFGS, L-BFGS, GD, Coord, SA, DE, PSO)",
+      "definition": "Linear programming (two-phase Simplex), constrained Quadratic Programming, BFGS/L-BFGS, Gradient Descent, Coordinate Descent, Simulated Annealing, Differential Evolution, PSO.",
+      "equation": "min f(x) s.t. A_eq x = b_eq, A_ub x <= b_ub, l <= x <= u",
+      "location": "core/quant_optimization.py",
+      "inputs": [
+        "objective/c/Q",
+        "constraints",
+        "x0/bounds"
+      ],
+      "output_schema": [
+        "status",
+        "x",
+        "objective_value",
+        "constraint_violation",
+        "converged"
+      ],
+      "assumptions": [
+        "Bounded problem dimension",
+        "Convexity for global optimality in LP/QP"
+      ],
+      "numerical_method": "Two-phase Simplex, active-set/KKT QP, damped BFGS, population heuristics",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_optimization_finance.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Large-scale mixed-integer MILP branch-and-bound not included.",
+      "financial_applications": [
+        "Portfolio optimization",
+        "Model calibration",
+        "Optimal execution"
+      ]
+    },
+    {
+      "capability_id": "QM-11-01",
+      "domain_id": 11,
+      "domain": "Financial Mathematics",
+      "topic": "TVM, NPV, IRR, XIRR, compounding, WACC, DCF",
+      "definition": "Time value of money, NPV, unique IRR/XIRR, compounding, WACC, Gordon-growth DCF.",
+      "equation": "NPV = sum CF_t / (1+r)^t; WACC = (E/V)Re + (D/V)Rd(1-Tc)",
+      "location": "core/financial_analysis.py + core/financial_risk.py",
+      "inputs": [
+        "cash_flows/dates",
+        "rates/weights"
+      ],
+      "output_schema": [
+        "npv/irr/wacc/enterprise_value"
+      ],
+      "assumptions": [
+        "Conventional cash flows for unique IRR"
+      ],
+      "numerical_method": "Bracketed root-finding and exact discounting",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_analysis.py + tests/test_financial_risk.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Multiple-IRR non-conventional cash flows rejected safely.",
+      "financial_applications": [
+        "Project valuation",
+        "Equity DCF"
+      ]
+    },
+    {
+      "capability_id": "QM-11-02",
+      "domain_id": 11,
+      "domain": "Financial Mathematics",
+      "topic": "Kelly criterion, fractional Kelly, utility/certainty equivalent, drawdown & leverage math",
+      "definition": "Single/multi-asset Kelly sizing, CRRA/CARA certainty equivalent, drawdown recovery & leverage volatility drag.",
+      "equation": "f* = (mu - r)/sigma^2; E[U(W)] = U(CE)",
+      "location": "core/quant_finance_ext.py",
+      "inputs": [
+        "expected_returns/cov/win_prob/payoff",
+        "risk_aversion"
+      ],
+      "output_schema": [
+        "kelly_weights",
+        "certainty_equivalent",
+        "leverage_metrics"
+      ],
+      "assumptions": [
+        "Estimated mean/cov known without estimation error unless shrunk; research output only"
+      ],
+      "numerical_method": "Closed-form & linear solve",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_optimization_finance.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Full Kelly maximizes log wealth asymptotically with high interim drawdown risk.",
+      "financial_applications": [
+        "Position sizing research",
+        "Leverage drag analysis"
+      ]
+    },
+    {
+      "capability_id": "QM-12-01",
+      "domain_id": 12,
+      "domain": "Econometrics and Time-Series Mathematics",
+      "topic": "Stationarity, cointegration, VAR, ARCH/GARCH/EGARCH/GJR/DCC, Kalman, event study",
+      "definition": "ADF/KPSS, Engle-Granger cointegration, Ljung-Box/BG, White/BP, VAR, GARCH-family, DCC(1,1), Kalman filter, event study.",
+      "equation": "y_t = mu + sum A_i y_{t-i} + eps_t; h_t = omega + alpha eps^2 + beta h_{t-1}",
+      "location": "core/financial_econometrics.py + core/financial_volatility.py + core/financial_dcc.py + core/financial_event_study.py",
+      "inputs": [
+        "series/returns",
+        "lags/model"
+      ],
+      "output_schema": [
+        "test_stats/forecasts/diagnostics"
+      ],
+      "assumptions": [
+        "Chronological equal-interval inputs"
+      ],
+      "numerical_method": "QR OLS, quasi-likelihood optimization, Kalman recursion",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_econometrics.py + tests/test_financial_volatility.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Extended econometrics live in QM-12-02.",
+      "financial_applications": [
+        "Pairs trading",
+        "Volatility forecasting",
+        "Event analysis"
+      ]
+    },
+    {
+      "capability_id": "QM-12-02",
+      "domain_id": 12,
+      "domain": "Econometrics and Time-Series Mathematics",
+      "topic": "Extended econometrics (PP, Johansen, Granger, ARMA/ARIMA, HAR-RV, Holt-Winters, CUSUM, Hurst, DiD/IV)",
+      "definition": "Phillips-Perron unit root, Johansen trace test, Granger F-test, CSS ARMA/ARIMA, HAR-RV, Holt-Winters, CUSUM break, Hurst R/S & DFA, DiD & 2SLS IV.",
+      "equation": "RV_{t+1} = b0 + b_d RV_t + b_w RV_{t,5} + b_m RV_{t,22}",
+      "location": "core/quant_econometrics_ext.py",
+      "inputs": [
+        "series/panels",
+        "lags/orders"
+      ],
+      "output_schema": [
+        "test_stats/forecasts/break_indices/hurst"
+      ],
+      "assumptions": [
+        "Chronological data; causal holdout split"
+      ],
+      "numerical_method": "Eigenvalue canonical correlation (Johansen), CSS ARMA, 2SLS QR",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_econometrics_signal.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Seasonal SARIMAX full grid search excluded to keep runtime bounded.",
+      "financial_applications": [
+        "Multi-asset cointegration",
+        "Realized vol forecasting",
+        "Regime break detection"
+      ]
+    },
+    {
+      "capability_id": "QM-13-01",
+      "domain_id": 13,
+      "domain": "Signal Processing and Information Theory",
+      "topic": "FFT spectrum & discrete mutual information",
+      "definition": "Real-input FFT peaks; discrete joint entropy and mutual information.",
+      "equation": "I(X;Y) = H(X) + H(Y) - H(X,Y)",
+      "location": "core/financial_statistics.py:spectrum + probability_table",
+      "inputs": [
+        "values/counts"
+      ],
+      "output_schema": [
+        "peaks/entropies/mutual_information"
+      ],
+      "assumptions": [
+        "Uniform spacing; finite discrete counts"
+      ],
+      "numerical_method": "NumPy rfft and exact log2 summation",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_statistics.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Extended filters/wavelets/divergences live in QM-13-02.",
+      "financial_applications": [
+        "Cycle inspection",
+        "Discrete feature dependence"
+      ]
+    },
+    {
+      "capability_id": "QM-13-02",
+      "domain_id": 13,
+      "domain": "Signal Processing and Information Theory",
+      "topic": "Causal digital filtering, wavelets, PSD, entropy & information divergences",
+      "definition": "Strictly causal low-pass/band-pass EMA filters, Welch/periodogram PSD, Haar DWT, cross-correlation, KL/JS divergence, permutation/sample/transfer entropy.",
+      "equation": "D_KL(P||Q) = sum P log(P/Q); TE_{X->Y} = I(Y_{t+1}; X_t | Y_t)",
+      "location": "core/quant_signal.py",
+      "inputs": [
+        "signal/distributions",
+        "params"
+      ],
+      "output_schema": [
+        "filtered_signal/psd/wavelets/entropy/divergence"
+      ],
+      "assumptions": [
+        "Strictly causal filtering prevents future-data leakage"
+      ],
+      "numerical_method": "Causal IIR/EMA, Haar lifting, Bandt-Pompe permutation entropy, k-bin TE",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_econometrics_signal.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Transfer entropy uses discrete quantile binning on finite samples.",
+      "financial_applications": [
+        "Leakage-free trend smoothing",
+        "Information flow across assets"
+      ]
+    },
+    {
+      "capability_id": "QM-14-01",
+      "domain_id": 14,
+      "domain": "Derivatives Pricing Mathematics",
+      "topic": "BSM European valuation, IV inversion, vol slice, futures basis & payoff",
+      "definition": "BSM call/put + 1st-order Greeks, bisection IV, midpoint slice arbitrage checks, cost-of-carry basis, expiry payoff.",
+      "equation": "C = S e^{-qT} N(d1) - K e^{-rT} N(d2)",
+      "location": "core/financial_analysis.py:european_option + core/financial_derivatives.py",
+      "inputs": [
+        "spot",
+        "strike",
+        "years",
+        "rate",
+        "volatility/price"
+      ],
+      "output_schema": [
+        "price/greeks/iv/basis/pnl"
+      ],
+      "assumptions": [
+        "Constant rate, dividend, vol; European exercise"
+      ],
+      "numerical_method": "NormalDist + bisection",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_analysis.py + tests/test_financial_derivatives.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Higher-order Greeks & exotics/trees/Heston/SABR live in QM-14-02.",
+      "financial_applications": [
+        "Vanilla option pricing",
+        "IV slice diagnostics"
+      ]
+    },
+    {
+      "capability_id": "QM-14-02",
+      "domain_id": 14,
+      "domain": "Derivatives Pricing Mathematics",
+      "topic": "Extended derivatives (13 Greeks, Black-76, Bachelier, Trees, PDE, LSM, Heston, SABR, Merton JD, Exotics)",
+      "definition": "Full 13 Greeks, Black-76, Bachelier, CRR/Trinomial American, LSM MC, Crank-Nicolson PDE, Heston Fourier, SABR, Merton JD, Digital/Barrier/Geometric-Asian/Lookback.",
+      "equation": "C_Heston = S e^{-qT} P_1 - K e^{-rT} P_2",
+      "location": "core/quant_derivatives_ext.py",
+      "inputs": [
+        "model",
+        "contract_params",
+        "model_params"
+      ],
+      "output_schema": [
+        "price",
+        "greeks",
+        "convergence/arbitrage_checks"
+      ],
+      "assumptions": [
+        "Model-specific constant or parametric dynamics"
+      ],
+      "numerical_method": "Gauss-Legendre Fourier integration, Crank-Nicolson, CRR/Trinomial lattice, LSM",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_derivatives.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Live chain calibration requires caller-supplied option quotes.",
+      "financial_applications": [
+        "Option hedging & risk",
+        "Smile calibration",
+        "Exotic valuation"
+      ]
+    },
+    {
+      "capability_id": "QM-15-01",
+      "domain_id": 15,
+      "domain": "Volatility Mathematics",
+      "topic": "EWMA, range estimators & GARCH(1,1)/EGARCH/GJR-GARCH",
+      "definition": "Zero-mean EWMA, Parkinson/Garman-Klass/Rogers-Satchell/Yang-Zhang range estimators, GARCH/EGARCH/GJR-GARCH filter & fit.",
+      "equation": "h_t = omega + alpha eps^2 + beta h_{t-1}",
+      "location": "core/financial_timeseries.py + core/financial_volatility.py",
+      "inputs": [
+        "returns/ohlc",
+        "model"
+      ],
+      "output_schema": [
+        "volatility/forecast/holdout_loss"
+      ],
+      "assumptions": [
+        "Equal-interval returns or OHLC"
+      ],
+      "numerical_method": "Quasi-likelihood + Nelder-Mead/BFGS",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_volatility.py + tests/test_financial_timeseries.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Extended surface & jump-variation tools live in QM-15-02.",
+      "financial_applications": [
+        "Realized & GARCH volatility forecasting"
+      ]
+    },
+    {
+      "capability_id": "QM-15-02",
+      "domain_id": 15,
+      "domain": "Volatility Mathematics",
+      "topic": "Volatility surface (SVI), static butterfly arbitrage, bipower variation & variance swaps",
+      "definition": "Bipower & jump variation, SVI total-variance fit with Durrleman g(k) butterfly checks, IV rank/percentile, variance swap fair strike & implied correlation.",
+      "equation": "w(k) = a + b(rho(k-m) + sqrt((k-m)^2 + sigma^2))",
+      "location": "core/quant_derivatives_ext.py",
+      "inputs": [
+        "strikes/ivs/returns",
+        "operation"
+      ],
+      "output_schema": [
+        "svi_params/arbitrage_violations/var_swap_strike"
+      ],
+      "assumptions": [
+        "OTM option strips for variance swap replication"
+      ],
+      "numerical_method": "Coordinate search + Durrleman g(k) butterfly check",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_derivatives.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Requires caller-supplied option chain for live smile fit.",
+      "financial_applications": [
+        "Volatility arbitrage checks",
+        "Variance swap valuation"
+      ]
+    },
+    {
+      "capability_id": "QM-16-01",
+      "domain_id": 16,
+      "domain": "Quantitative Strategy Mathematics",
+      "topic": "Technical profile, walk-forward strategy backtest, quote metrics & factor association",
+      "definition": "Causal OHLCV features, SMA/mean-reversion/breakout backtest, walk-forward, Spearman/Pearson IC.",
+      "equation": "IC = corr(signal_t, r_{t+1})",
+      "location": "core/financial_strategy.py",
+      "inputs": [
+        "bars/prices/scores",
+        "forward_returns"
+      ],
+      "output_schema": [
+        "ic/backtest_stats/walk_forward"
+      ],
+      "assumptions": [
+        "Strictly causal bar lags; research only"
+      ],
+      "numerical_method": "Causal sliding windows",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_strategy.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Extended pairs/OU/neutralization/decay/capacity live in QM-16-02.",
+      "financial_applications": [
+        "Signal research",
+        "Factor IC screening"
+      ]
+    },
+    {
+      "capability_id": "QM-16-02",
+      "domain_id": 16,
+      "domain": "Quantitative Strategy Mathematics",
+      "topic": "Quant strategy analytics (pairs/OU half-life, factor neutralization, alpha decay & capacity)",
+      "definition": "OLS spread & hedge ratio, OU AR(1) mean-reversion half-life, cross-sectional neutralization, multi-horizon alpha decay, square-root impact capacity.",
+      "equation": "t_{1/2} = ln(2) / kappa",
+      "location": "core/quant_strategies_hft.py",
+      "inputs": [
+        "series_x/series_y/signals/returns"
+      ],
+      "output_schema": [
+        "hedge_ratio/half_life/neutralized_signal/decay/capacity"
+      ],
+      "assumptions": [
+        "Research simulation only; no live execution"
+      ],
+      "numerical_method": "Exact AR(1)->OU mapping, QR projection neutralization",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_strategies_hft.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Capacity assumes square-root impact scaling.",
+      "financial_applications": [
+        "Statistical arbitrage research",
+        "Portfolio signal construction"
+      ]
+    },
+    {
+      "capability_id": "QM-17-01",
+      "domain_id": 17,
+      "domain": "Market Microstructure and HFT Mathematics",
+      "topic": "L2 depth snapshot, replay & signed trade flow",
+      "definition": "L2 depth imbalance/spread/hypothetical walk, contiguous delta replay, quote-signed trade flow & markout.",
+      "equation": "microprice = (bid*ask_sz + ask*bid_sz)/(bid_sz + ask_sz)",
+      "location": "core/financial_microstructure.py + core/financial_strategy.py:quote_metrics",
+      "inputs": [
+        "bids/asks/trades/quotes"
+      ],
+      "output_schema": [
+        "imbalance/spreads/flow/markout"
+      ],
+      "assumptions": [
+        "Caller-supplied UTC ms L2/trades; hypothetical only"
+      ],
+      "numerical_method": "Deterministic order-book walk",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_microstructure.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Extended HFT models live in QM-17-02.",
+      "financial_applications": [
+        "Execution cost & L2 liquidity research"
+      ]
+    },
+    {
+      "capability_id": "QM-17-02",
+      "domain_id": 17,
+      "domain": "Market Microstructure and HFT Mathematics",
+      "topic": "Extended HFT & microstructure (Queues, Kyle lambda, Amihud, VPIN, Almgren-Chriss, Avellaneda-Stoikov, HY covariance)",
+      "definition": "M/M/1 & M/M/c queueing, Roll spread, Kyle lambda, Amihud illiquidity, VPIN, Almgren-Chriss optimal schedule, Avellaneda-Stoikov quotes, Hayashi-Yoshida async cov.",
+      "equation": "delta_a + delta_b = gamma*sigma^2*(T-t) + (2/gamma)*ln(1 + gamma/k)",
+      "location": "core/quant_strategies_hft.py",
+      "inputs": [
+        "operation",
+        "market_data_or_params"
+      ],
+      "output_schema": [
+        "metrics/schedule/quotes/status"
+      ],
+      "assumptions": [
+        "Isolated analysis/simulation only; returns DATA_REQUIRED if tick/order data omitted"
+      ],
+      "numerical_method": "Analytical queuing, closed-form AC/AS, HY overlap summation",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_strategies_hft.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Strictly offline research; never places live orders.",
+      "financial_applications": [
+        "Optimal execution research",
+        "Market-making spread modeling"
+      ]
+    },
+    {
+      "capability_id": "QM-17-03",
+      "domain_id": 17,
+      "domain": "Market Microstructure and HFT Mathematics",
+      "topic": "Live tick / L2 order-level feed ingestion",
+      "definition": "Empirical tick/order-book microstructure calibration requires historical or live L2 tick data from an authorized venue.",
+      "equation": "status = DATA_REQUIRED",
+      "location": "core/quant_strategies_hft.py:microstructure_liquidity_metrics",
+      "inputs": [
+        "prices/signed_volumes/bucket_vols"
+      ],
+      "output_schema": [
+        "status=DATA_REQUIRED when absent"
+      ],
+      "assumptions": [
+        "Explicitly fails closed with DATA_REQUIRED when tick/order-level data is absent"
+      ],
+      "numerical_method": "Fail-closed data check",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "DATA_REQUIRED",
+      "test_coverage": "tests/test_quant_strategies_hft.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Historical L2 order-book tick datasets are not bundled with Sierra.",
+      "financial_applications": [
+        "Empirical HFT calibration when user supplies tick data"
+      ]
+    },
+    {
+      "capability_id": "QM-18-01",
+      "domain_id": 18,
+      "domain": "Risk Mathematics",
+      "topic": "Historical VaR/ES, max drawdown, stress test & Gaussian/bootstrap tail",
+      "definition": "Historical/parametric/bootstrap VaR & ES, stress shocks, drawdown.",
+      "equation": "ES_alpha = E[L | L >= VaR_alpha]",
+      "location": "core/financial_analysis.py:risk_summary + core/financial_risk.py",
+      "inputs": [
+        "returns/weights/shocks"
+      ],
+      "output_schema": [
+        "var/es/drawdown/stress_pnl"
+      ],
+      "assumptions": [
+        "Ordered equal-interval returns"
+      ],
+      "numerical_method": "Empirical order stats + seeded bootstrap",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_risk.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Extended risk decomposition & credit models live in QM-18-02.",
+      "financial_applications": [
+        "Portfolio risk reporting"
+      ]
+    },
+    {
+      "capability_id": "QM-18-02",
+      "domain_id": 18,
+      "domain": "Risk Mathematics",
+      "topic": "Extended risk (Cornish-Fisher, Component/Marginal VaR, Risk of Ruin, EVT risk, Merton credit PD, EE/PFE)",
+      "definition": "Cornish-Fisher VaR/ES, portfolio Marginal/Component VaR, exact/drift Risk of Ruin, EVT GPD VaR/ES, Merton structural PD & credit spread, simulated EE/PFE.",
+      "equation": "Component VaR_i = w_i * dVaR/dw_i; sum_i CVaR_i = VaR",
+      "location": "core/quant_risk_portfolio_fi.py",
+      "inputs": [
+        "operation",
+        "weights/cov/returns/credit_params"
+      ],
+      "output_schema": [
+        "var_decomposition/ruin_prob/pd/ee_pfe"
+      ],
+      "assumptions": [
+        "Euler homogeneity for component risk decomposition"
+      ],
+      "numerical_method": "Euler gradients, GPD tail inversion, BSM structural default",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_risk_portfolio_fi.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Credit PD uses single-factor Merton asset model assumptions.",
+      "financial_applications": [
+        "Risk budgeting",
+        "Counterparty exposure",
+        "Ruin analysis"
+      ]
+    },
+    {
+      "capability_id": "QM-19-01",
+      "domain_id": 19,
+      "domain": "Portfolio Mathematics",
+      "topic": "Portfolio metrics, risk budgeting & Hierarchical Risk Parity",
+      "definition": "Constant-weight portfolio metrics with shrinkage, long-only risk budgeting, single-linkage HRP.",
+      "equation": "w_i (Sigma w)_i = b_i (w^T Sigma w)",
+      "location": "core/financial_risk.py:portfolio + core/financial_allocation.py",
+      "inputs": [
+        "covariance/returns",
+        "weights/budgets"
+      ],
+      "output_schema": [
+        "weights/risk_shares/metrics"
+      ],
+      "assumptions": [
+        "Long-only PSD covariance"
+      ],
+      "numerical_method": "Cyclical coordinate descent + single-linkage bisection",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_allocation.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Extended MVO/Black-Litterman/Min-CVaR live in QM-19-02.",
+      "financial_applications": [
+        "Strategic asset allocation research"
+      ]
+    },
+    {
+      "capability_id": "QM-19-02",
+      "domain_id": 19,
+      "domain": "Portfolio Mathematics",
+      "topic": "Extended portfolio optimization (Frontier, Max Sharpe, BL, Min-CVaR, Robust Turnover MVO, Factor Attribution)",
+      "definition": "Constrained mean-variance frontier, Max Sharpe, Max Diversification, Black-Litterman posterior weights, Rockafellar-Uryasev CVaR LP, ellipsoidal robust MVO with L1 turnover constraint, factor attribution.",
+      "equation": "mu_BL = [(tau Sigma)^(-1) + P^T Omega^(-1) P]^(-1) [(tau Sigma)^(-1) pi + P^T Omega^(-1) Q]; min -(mu - kappa sigma)^T w + 0.5 lambda w^T Sigma w",
+      "location": "core/quant_risk_portfolio_fi.py",
+      "inputs": [
+        "returns/cov/views/constraints/prev_weights/turnover_limit"
+      ],
+      "output_schema": [
+        "weights/frontier/attribution/turnover"
+      ],
+      "assumptions": [
+        "Hypothetical allocation analysis only; never modifies real portfolios"
+      ],
+      "numerical_method": "FISTA QP, Dykstra simplex-L1 projection, Simplex CVaR LP, BL matrix inversion",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_risk_portfolio_fi.py + tests/test_quant_batch4.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Expected returns estimation error remains high without shrinkage/views.",
+      "financial_applications": [
+        "Portfolio construction",
+        "Factor attribution",
+        "Turnover-constrained rebalancing"
+      ]
+    },
+    {
+      "capability_id": "QM-20-01",
+      "domain_id": 20,
+      "domain": "Fixed Income, Credit and Interest-Rate Mathematics",
+      "topic": "Fixed-coupon bond, spot/forward curve, bootstrap, Z-spread, Nelson-Siegel/Svensson loadings",
+      "definition": "Bullet bond price/YTM, spot/forward rates, curve bootstrapping, parallel/key-rate DV01, Z-spread, fixed-decay NS/NSS.",
+      "equation": "P = sum CF_i * DF(t_i)",
+      "location": "core/financial_risk.py + core/financial_rates.py",
+      "inputs": [
+        "cashflows/instruments/maturities"
+      ],
+      "output_schema": [
+        "price/ytm/df/dv01/z_spread"
+      ],
+      "assumptions": [
+        "Regular coupon schedule or distinct maturities"
+      ],
+      "numerical_method": "Root-finding & exact linear bootstrap",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_risk.py + tests/test_financial_rates.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Extended IRS/CDS/Hull-White/YTC/KRD/Svensson live in QM-20-02.",
+      "financial_applications": [
+        "Bond & yield-curve analytics"
+      ]
+    },
+    {
+      "capability_id": "QM-20-02",
+      "domain_id": 20,
+      "domain": "Fixed Income, Credit and Interest-Rate Mathematics",
+      "topic": "Extended fixed income & short-rate models (IRS, CDS/hazard, Vasicek, CIR, Hull-White, YTC, KRD, NSS calibration, SDF)",
+      "definition": "IRS valuation & par rate, survival/hazard/CDS fair spread, Vasicek/CIR zero-coupon bonds, Hull-White zero-coupon bond options, YTC, key-rate duration, Nelson-Siegel & Svensson calibration, Arrow-Debreu SDF.",
+      "equation": "P(t,T) = A(t,T) exp(-B(t,T) r_t); C_HW = P(0,S) Phi(h) - K P(0,T) Phi(h - sigma_P)",
+      "location": "core/quant_risk_portfolio_fi.py",
+      "inputs": [
+        "operation",
+        "curve/rate_model_params/payoffs"
+      ],
+      "output_schema": [
+        "price/par_rate/cds_spread/krd/ytc/sdf"
+      ],
+      "assumptions": [
+        "Single-factor short-rate Gaussian/square-root dynamics"
+      ],
+      "numerical_method": "Analytical affine/Jamshidian term structure, tent KRD, QP/NNLS SDF, NSS search",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_risk_portfolio_fi.py + tests/test_quant_batch4.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Single-factor affine models; multi-factor HJM omitted.",
+      "financial_applications": [
+        "Swap & credit spread analysis",
+        "Interest-rate risk",
+        "Asset pricing SDF"
+      ]
+    },
+    {
+      "capability_id": "QM-21-01",
+      "domain_id": 21,
+      "domain": "Simulation and Computational Probability",
+      "topic": "Seeded Monte Carlo & bootstrap simulations",
+      "definition": "Seeded GBM/OU/Brownian paths, IID bootstrap tail, resample bootstrap/permutation.",
+      "equation": "theta_hat = (1/M) sum g(X^(m))",
+      "location": "core/financial_timeseries.py + core/financial_risk.py + core/financial_statistics.py",
+      "inputs": [
+        "seed",
+        "paths/repetitions"
+      ],
+      "output_schema": [
+        "estimates/quantiles/seed"
+      ],
+      "assumptions": [
+        "Reproducible seeds; synthetic"
+      ],
+      "numerical_method": "NumPy PCG64 RNG",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_timeseries.py",
+      "validation_status": "VALIDATED",
+      "limitations": "QMC/variance reduction/MCMC/HMC/SMC live in QM-21-02.",
+      "financial_applications": [
+        "Option pricing",
+        "Tail risk simulation"
+      ]
+    },
+    {
+      "capability_id": "QM-21-02",
+      "domain_id": 21,
+      "domain": "Simulation and Computational Probability",
+      "topic": "QMC (Sobol/Halton), variance reduction, Importance/Rejection Sampling, Gibbs, HMC & Particle Filters",
+      "definition": "Low-discrepancy Halton & Sobol sequences, LHS, stratified, antithetic & control variate MC, importance & rejection sampling, Gibbs, HMC, and bootstrap SIS particle filtering.",
+      "equation": "Var(theta_CV) = Var(Y) (1 - rho_{Y,C}^2); H(q,p) = -log pi(q) + 0.5 ||p||^2",
+      "location": "core/quant_stochastic.py",
+      "inputs": [
+        "method",
+        "sampler_or_integrand",
+        "seed"
+      ],
+      "output_schema": [
+        "estimate",
+        "standard_error",
+        "samples/diagnostics"
+      ],
+      "assumptions": [
+        "Reproducible random seeds; burn-in & convergence diagnostics for MCMC/HMC"
+      ],
+      "numerical_method": "Bitwise Sobol, Van der Corput, leapfrog HMC, systematic particle resampling",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_stochastic.py + tests/test_quant_batch2.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Sobol sequence supported up to dimension 8.",
+      "financial_applications": [
+        "Low-variance option pricing",
+        "Bayesian posterior sampling",
+        "Nonlinear filtering"
+      ]
+    },
+    {
+      "capability_id": "QM-22-01",
+      "domain_id": 22,
+      "domain": "Game Theory and Decision Mathematics",
+      "topic": "Game theory & decision mathematics (Minimax, Bimatrix Nash, Bandits, MDP, Optimal Stopping, VOI, Prospect Theory)",
+      "definition": "Two-player zero-sum Minimax LP, general bimatrix mixed Nash equilibria, UCB1/Thompson/Epsilon-Greedy bandits, MDP Value Iteration, optimal stopping lattice, Value of Information (EVPI/EVSI), Kahneman-Tversky CPT.",
+      "equation": "V*(s) = max_a [R(s,a) + gamma sum_s' P(s'|s,a) V*(s')]; EVPI = E[max_a u(a,S)] - max_a E[u(a,S)]",
+      "location": "core/quant_optimization.py",
+      "inputs": [
+        "payoff_matrix/mdp/bandit_arms/tree_params"
+      ],
+      "output_schema": [
+        "strategies/nash/value_function/evpi/evsi"
+      ],
+      "assumptions": [
+        "Strategic market-participant models are hypotheses, not verified intent"
+      ],
+      "numerical_method": "Simplex minimax LP, support-enumeration Nash, Bellman contraction",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_optimization_finance.py + tests/test_quant_batch1.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Exact Nash support enumeration scales best for <= 6x6 bimatrix games.",
+      "financial_applications": [
+        "Strategic execution games",
+        "Optimal stopping",
+        "Information economics"
+      ]
+    },
+    {
+      "capability_id": "QM-23-01",
+      "domain_id": 23,
+      "domain": "Machine Learning Mathematics",
+      "topic": "Lightweight ML mathematics (Trees, GBDT, Linear/RBF SVM, MLP Backprop, Attention, GMM EM, Q-Learning, Bias-Variance, Shapley, Drift)",
+      "definition": "Gini/Entropy decision tree, GBDT, linear Pegasos & dual SMO RBF SVM, 1-hidden-layer MLP backprop, scaled dot-product attention, K-Means++, 1D & multidimensional GMM EM, tabular Q-learning, bootstrap bias-variance, Platt, Shapley, PSI/KS drift.",
+      "equation": "Attention(Q,K,V) = softmax(Q K^T / sqrt(d_k)) V; MSE = Bias^2 + Variance",
+      "location": "core/quant_ml_forecasting.py",
+      "inputs": [
+        "features",
+        "labels/clusters/transitions",
+        "operation"
+      ],
+      "output_schema": [
+        "predictions/clusters/q_table/attention/calibration/shapley"
+      ],
+      "assumptions": [
+        "Lightweight local NumPy execution; no large pretrained downloads"
+      ],
+      "numerical_method": "CART split, SMO dual SVM, tanh backprop, EM, TD(0) Q-learning, exact additive Shapley",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_ml_backtesting.py + tests/test_quant_batch4.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Not intended for deep-learning GPU training.",
+      "financial_applications": [
+        "Regime clustering",
+        "Tabular return classification",
+        "Model drift monitoring",
+        "Reinforcement policy research"
+      ]
+    },
+    {
+      "capability_id": "QM-24-01",
+      "domain_id": 24,
+      "domain": "Forecasting and Probability Mathematics",
+      "topic": "Forecast evaluation ledger, conformal intervals & calibration metrics",
+      "definition": "Experimental forecast logging, Brier/log-loss/pinball/Winkler scoring, split conformal prediction intervals.",
+      "equation": "Brier = (1/N) sum (p_i - y_i)^2",
+      "location": "core/financial_validation.py + core/financial_risk.py + core/financial_analysis.py",
+      "inputs": [
+        "probabilities/predictions",
+        "outcomes/actual"
+      ],
+      "output_schema": [
+        "brier/log_loss/coverage/interval"
+      ],
+      "assumptions": [
+        "Chronological as-of timestamps; no future leakage"
+      ],
+      "numerical_method": "Exact residual quantiles & circular block bootstrap",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_validation.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Scenario & breakout probabilities live in QM-24-02.",
+      "financial_applications": [
+        "Forecast auditing",
+        "Uncertainty quantification"
+      ]
+    },
+    {
+      "capability_id": "QM-24-02",
+      "domain_id": 24,
+      "domain": "Forecasting and Probability Mathematics",
+      "topic": "Normalized directional & breakout/reversal scenario probabilities, expected range & Murphy Brier decomposition",
+      "definition": "Mutually-exclusive directional scenarios (sum=1 or PROBABILITY_UNAVAILABLE), barrier-calibrated breakout/breakdown/range/reversal probabilities, expected price range, Brier decomposition & reliability diagram.",
+      "equation": "P(bull) + P(bear) + P(sideways) = 1; P(breakout) + P(breakdown) + P(range) = 1",
+      "location": "core/quant_ml_forecasting.py",
+      "inputs": [
+        "spot/target/stop/prices/resistance/support/drift/vol"
+      ],
+      "output_schema": [
+        "probabilities/range/brier_decomposition"
+      ],
+      "assumptions": [
+        "Returns PROBABILITY_UNAVAILABLE when valid data/model parameters are missing; never invents probabilities"
+      ],
+      "numerical_method": "Log-normal quantiles, MC barrier hitting & Murphy decomposition",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_ml_backtesting.py + tests/test_quant_batch4.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Model-based probabilities reflect stated assumptions, not certainty.",
+      "financial_applications": [
+        "Trade payoff probability",
+        "Breakout/reversal analysis",
+        "Session range bounds"
+      ]
+    },
+    {
+      "capability_id": "QM-25-01",
+      "domain_id": 25,
+      "domain": "Backtesting and Performance Mathematics",
+      "topic": "Purged/combinatorial CV, trade metrics & basic performance ratios",
+      "definition": "Chronological purged & CPCV split plans, trade win/payoff/profit factor, Sharpe/Sortino/Calmar/drawdown.",
+      "equation": "Sharpe = (mu - r_f) / sigma * sqrt(N)",
+      "location": "core/financial_validation.py + core/financial_risk.py + core/financial_strategy.py",
+      "inputs": [
+        "returns/trades/intervals"
+      ],
+      "output_schema": [
+        "splits/ratios/drawdowns"
+      ],
+      "assumptions": [
+        "Historical backtests never guarantee future performance"
+      ],
+      "numerical_method": "Exact chronological windowing",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_financial_validation.py + tests/test_financial_strategy.py",
+      "validation_status": "VALIDATED",
+      "limitations": "PSR/DSR/PBO/sensitivity/regime/survivorship/leakage audit live in QM-25-02.",
+      "financial_applications": [
+        "Strategy evaluation",
+        "Overfitting control"
+      ]
+    },
+    {
+      "capability_id": "QM-25-02",
+      "domain_id": 25,
+      "domain": "Backtesting and Performance Mathematics",
+      "topic": "Extended backtest validation (PSR, DSR, PBO/CSCV, Omega, Ulcer, Parameter Sensitivity, Causal Regimes, Survivorship Bias, Leakage audit)",
+      "definition": "Probabilistic Sharpe Ratio, Deflated Sharpe Ratio, CSCV Probability of Backtest Overfitting, Omega, Treynor, Ulcer Index, MAE/MFE, parameter sensitivity grid, causal regime performance attribution, survivorship bias quantifier, look-ahead leakage detector.",
+      "equation": "PSR(SR*) = Phi((SR - SR*) * sqrt(n-1) / sqrt(1 - g3*SR + (g4-1)/4 * SR^2))",
+      "location": "core/quant_backtesting.py",
+      "inputs": [
+        "returns/trials_matrix/prices/active_dead_returns"
+      ],
+      "output_schema": [
+        "psr/dsr/pbo/grid/regimes/survivorship_bias/leakage_flags"
+      ],
+      "assumptions": [
+        "IID/stationary return approximation for PSR/DSR; causal rolling windows prevent regime look-ahead"
+      ],
+      "numerical_method": "Bailey-Lopez de Prado PSR/DSR/CSCV, causal rolling stats",
+      "data_requirements": "Caller-supplied deterministic numeric inputs",
+      "status": "COMPLETE",
+      "test_coverage": "tests/test_quant_ml_backtesting.py + tests/test_quant_batch4.py",
+      "validation_status": "VALIDATED",
+      "limitations": "Requires >= 2 strategy trials for PBO.",
+      "financial_applications": [
+        "Backtest overfitting detection",
+        "Institutional strategy vetting",
+        "Survivorship & leakage auditing"
+      ]
+    }
+  ]
+}

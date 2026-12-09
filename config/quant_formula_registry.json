@@ -1,0 +1,1008 @@
+{
+  "formulas": [
+    {
+      "formula_id": "FM-01-01",
+      "name": "Linear Homogeneous Recurrence",
+      "domain_id": 1,
+      "domain": "Fundamental Mathematics",
+      "expression": "x_n = sum_{k=1}^d c_k x_{n-k}",
+      "symbols": {
+        "c_k": "Characteristic recurrence coefficients",
+        "x_0..x_{d-1}": "Initial terms",
+        "n": "Target index"
+      },
+      "input_units": "Real/float coefficients & initial sequence, integer n >= 0",
+      "output_units": "Scalar sequence term x_n",
+      "valid_parameter_ranges": "len(c) == len(initial), n >= 0",
+      "assumptions": [
+        "Constant linear coefficients"
+      ],
+      "derivation_origin": "Direct iterative / matrix recurrence",
+      "computational_implementation": "core/quant_core_math.py:linear_recurrence",
+      "numerical_example": {
+        "inputs": "Fibonacci c=[1,1], init=[0,1], n=10",
+        "output": "55"
+      },
+      "edge_cases": [
+        "Exponential growth overflows float64 at large n"
+      ],
+      "financial_applications": [
+        "Amortization schedules",
+        "Difference equations"
+      ],
+      "known_limitations": "Finite floating-point precision for large n.",
+      "references": [
+        "Graham, Knuth & Patashnik, Concrete Mathematics"
+      ],
+      "validation_tests": [
+        "tests/test_quant_core_math.py"
+      ]
+    },
+    {
+      "formula_id": "FM-02-01",
+      "name": "Ledoit-Wolf Analytical Shrinkage",
+      "domain_id": 2,
+      "domain": "Linear Algebra",
+      "expression": "Sigma_shrunk = delta * F + (1 - delta) * S",
+      "symbols": {
+        "S": "Sample covariance matrix",
+        "F": "Constant-correlation or scaled-identity target",
+        "delta": "Optimal shrinkage intensity in [0, 1]"
+      },
+      "input_units": "Dimensionless return matrix (T x N)",
+      "output_units": "Covariance matrix (N x N)",
+      "valid_parameter_ranges": "T >= 3, N >= 2",
+      "assumptions": [
+        "Finite fourth moments or bounded sample observations"
+      ],
+      "derivation_origin": "Ledoit & Wolf (2003/2004)",
+      "computational_implementation": "core/quant_core_math.py:covariance_shrinkage",
+      "numerical_example": {
+        "inputs": "30x3 returns",
+        "output": "PSD matrix with delta in [0,1]"
+      },
+      "edge_cases": [
+        "T <= N rank-deficient covariance"
+      ],
+      "financial_applications": [
+        "Portfolio optimization",
+        "Factor risk"
+      ],
+      "known_limitations": "Assumes stationary covariance over estimation window.",
+      "references": [
+        "Ledoit & Wolf (2004), J. Multivariate Analysis"
+      ],
+      "validation_tests": [
+        "tests/test_quant_core_math.py"
+      ]
+    },
+    {
+      "formula_id": "FM-03-01",
+      "name": "1D Heat / Diffusion Equation (Crank-Nicolson)",
+      "domain_id": 3,
+      "domain": "Calculus and Differential Equations",
+      "expression": "(I - 0.5*r*L) u^{n+1} = (I + 0.5*r*L) u^n, r = alpha * dt / dx^2",
+      "symbols": {
+        "u": "Grid values",
+        "alpha": "Diffusivity",
+        "dt": "Time step",
+        "dx": "Space step",
+        "L": "Second-difference operator"
+      },
+      "input_units": "Grid length, time horizon, diffusivity",
+      "output_units": "Grid vector at T",
+      "valid_parameter_ranges": "alpha > 0, nx >= 3, nt >= 1",
+      "assumptions": [
+        "Dirichlet boundary conditions",
+        "Constant diffusivity"
+      ],
+      "derivation_origin": "Crank & Nicolson (1947)",
+      "computational_implementation": "core/quant_core_math.py:heat_equation_crank_nicolson",
+      "numerical_example": {
+        "inputs": "sin(pi x) initial condition, alpha=0.1, T=0.1",
+        "output": "exp(-alpha pi^2 T) sin(pi x)"
+      },
+      "edge_cases": [
+        "Sharp discontinuities may oscillate without Rannacher start"
+      ],
+      "financial_applications": [
+        "Transformed Black-Scholes PDE"
+      ],
+      "known_limitations": "1D uniform grid Dirichlet boundaries.",
+      "references": [
+        "Crank & Nicolson (1947)",
+        "Wilmott Derivatives"
+      ],
+      "validation_tests": [
+        "tests/test_quant_core_math.py"
+      ]
+    },
+    {
+      "formula_id": "FM-04-01",
+      "name": "Brent's Root-Finding Method",
+      "domain_id": 4,
+      "domain": "Numerical Analysis",
+      "expression": "Find x* in [a, b] such that |f(x*)| <= tol with f(a)*f(b) <= 0",
+      "symbols": {
+        "f": "Continuous scalar function",
+        "a,b": "Bracketing endpoints",
+        "tol": "Convergence tolerance"
+      },
+      "input_units": "Bracket [a, b], tol > 0",
+      "output_units": "Scalar root x*",
+      "valid_parameter_ranges": "f(a)*f(b) <= 0, tol >= 1e-15",
+      "assumptions": [
+        "Continuity on [a, b]"
+      ],
+      "derivation_origin": "Brent (1973)",
+      "computational_implementation": "core/quant_core_math.py:root_find",
+      "numerical_example": {
+        "inputs": "x^2 - 2 on [1, 2]",
+        "output": "1.4142135623730951"
+      },
+      "edge_cases": [
+        "Flat derivative near root",
+        "Even-multiplicity root without sign change"
+      ],
+      "financial_applications": [
+        "Implied volatility",
+        "YTM"
+      ],
+      "known_limitations": "Requires opposite-sign bracket.",
+      "references": [
+        "Brent (1973), Algorithms for Minimization without Derivatives"
+      ],
+      "validation_tests": [
+        "tests/test_quant_core_math.py"
+      ]
+    },
+    {
+      "formula_id": "FM-05-01",
+      "name": "Hoeffding Inequality",
+      "domain_id": 5,
+      "domain": "Probability Theory",
+      "expression": "P(X_bar - E[X_bar] >= eps) <= exp(-2 n eps^2 / (b - a)^2)",
+      "symbols": {
+        "n": "Sample count",
+        "eps": "Deviation threshold > 0",
+        "a,b": "Bounded support [a,b]"
+      },
+      "input_units": "Integer n >= 1, bounds [a,b], eps > 0",
+      "output_units": "Upper tail probability bound in (0,1]",
+      "valid_parameter_ranges": "a < b, eps > 0, n >= 1",
+      "assumptions": [
+        "Independent bounded random variables in [a, b]"
+      ],
+      "derivation_origin": "Hoeffding (1963)",
+      "computational_implementation": "core/quant_probability.py:probability_bounds",
+      "numerical_example": {
+        "inputs": "n=100, a=0, b=1, eps=0.1",
+        "output": "exp(-2) = 0.135335"
+      },
+      "edge_cases": [
+        "Very small eps gives trivial bound near 1"
+      ],
+      "financial_applications": [
+        "Backtest p-value sanity",
+        "Bandit UCB"
+      ],
+      "known_limitations": "Conservative for narrow variance relative to [a,b].",
+      "references": [
+        "Hoeffding (1963), JASA"
+      ],
+      "validation_tests": [
+        "tests/test_quant_probability_stats.py"
+      ]
+    },
+    {
+      "formula_id": "FM-06-01",
+      "name": "Generalized Extreme Value (GEV) CDF & Return Level",
+      "domain_id": 6,
+      "domain": "Probability Distributions",
+      "expression": "F(x) = exp(-(1 + xi * (x - mu)/sigma)^{-1/xi}); z_T = mu - (sigma/xi)*(1 - (-ln(1 - 1/T))^{-xi})",
+      "symbols": {
+        "mu": "Location",
+        "sigma": "Scale > 0",
+        "xi": "Shape",
+        "T": "Return period"
+      },
+      "input_units": "Block maxima vector, return periods > 1",
+      "output_units": "MLE/PWM parameters & extreme return quantiles",
+      "valid_parameter_ranges": "sigma > 0, 1 + xi*(x-mu)/sigma > 0",
+      "assumptions": [
+        "Block maxima convergence to max-stable GEV attractor"
+      ],
+      "derivation_origin": "Hosking-Wallis PWM / Fisher-Tippett-Gnedenko",
+      "computational_implementation": "core/quant_probability.py:block_maxima_gev_fit",
+      "numerical_example": {
+        "inputs": "Simulated block maxima T=100",
+        "output": "Extreme tail return level z_100"
+      },
+      "edge_cases": [
+        "xi -> 0 approaches Gumbel limit continuously"
+      ],
+      "financial_applications": [
+        "Stress tail losses",
+        "Catastrophe risk"
+      ],
+      "known_limitations": "PWM estimator works best for xi in (-0.5, 0.5).",
+      "references": [
+        "Embrechts, Kluppelberg & Mikosch"
+      ],
+      "validation_tests": [
+        "tests/test_quant_batch2.py"
+      ]
+    },
+    {
+      "formula_id": "FM-07-01",
+      "name": "Clayton Copula & Lower Tail Dependence",
+      "domain_id": 7,
+      "domain": "Advanced Probability and Measure Theory",
+      "expression": "C(u, v) = (u^{-theta} + v^{-theta} - 1)^{-1/theta}; lambda_L = 2^{-1/theta}",
+      "symbols": {
+        "u,v": "Uniform marginals in (0,1)",
+        "theta": "Dependence parameter > 0"
+      },
+      "input_units": "Marginals in (0,1), theta > 0",
+      "output_units": "Joint CDF, density, lambda_L, lambda_U=0",
+      "valid_parameter_ranges": "theta > 0",
+      "assumptions": [
+        "Archimedean strict generator for theta > 0"
+      ],
+      "derivation_origin": "Clayton (1978)",
+      "computational_implementation": "core/quant_probability.py:copula_evaluate",
+      "numerical_example": {
+        "inputs": "u=0.1, v=0.1, theta=2",
+        "output": "lambda_L = 0.7071"
+      },
+      "edge_cases": [
+        "u or v near 0 underflow guarded via log-domain"
+      ],
+      "financial_applications": [
+        "Joint crash/downside dependence"
+      ],
+      "known_limitations": "Symmetric bivariate Clayton only exhibits lower tail dependence.",
+      "references": [
+        "Nelsen, An Introduction to Copulas"
+      ],
+      "validation_tests": [
+        "tests/test_quant_probability_stats.py"
+      ]
+    },
+    {
+      "formula_id": "FM-08-01",
+      "name": "Elastic Net Regularized Regression Objective",
+      "domain_id": 8,
+      "domain": "Statistics and Statistical Inference",
+      "expression": "min_beta (1 / 2n) ||y - X beta||_2^2 + alpha * (l1_ratio * ||beta||_1 + 0.5*(1 - l1_ratio)*||beta||_2^2)",
+      "symbols": {
+        "X": "Standardized design matrix",
+        "y": "Response",
+        "alpha": "Penalty >= 0",
+        "l1_ratio": "L1 mix in [0,1]"
+      },
+      "input_units": "Features matrix, target vector, alpha >= 0, l1_ratio in [0,1]",
+      "output_units": "Coefficients, intercept, R2, nonzero count",
+      "valid_parameter_ranges": "alpha >= 0, 0 <= l1_ratio <= 1",
+      "assumptions": [
+        "Standardized predictors; intercept unpenalized"
+      ],
+      "derivation_origin": "Coordinate descent soft-thresholding (Friedman et al.)",
+      "computational_implementation": "core/quant_statistics.py:regularized_regression",
+      "numerical_example": {
+        "inputs": "Sparse synthetic linear model",
+        "output": "Shrunk & sparse coefficients"
+      },
+      "edge_cases": [
+        "Collinear predictors grouped when l1_ratio < 1"
+      ],
+      "financial_applications": [
+        "Factor selection",
+        "Shrinkage forecasting"
+      ],
+      "known_limitations": "Regularized estimates are biased toward zero by construction.",
+      "references": [
+        "Zou & Hastie (2005), JRSS-B"
+      ],
+      "validation_tests": [
+        "tests/test_quant_probability_stats.py"
+      ]
+    },
+    {
+      "formula_id": "FM-09-01",
+      "name": "GBM Target-Before-Stop-Loss First-Passage Probability",
+      "domain_id": 9,
+      "domain": "Stochastic Processes and Stochastic Calculus",
+      "expression": "nu = (mu - 0.5*sigma^2)/sigma^2; P(hit U before L) = (1 - (S0/L)^{-2 nu}) / (1 - (U/L)^{-2 nu})",
+      "symbols": {
+        "S0": "Current spot",
+        "U": "Upper target > S0",
+        "L": "Lower stop < S0",
+        "mu": "Drift",
+        "sigma": "Volatility > 0"
+      },
+      "input_units": "Prices in currency units; annual decimal drift & vol",
+      "output_units": "Hitting probability in [0, 1]",
+      "valid_parameter_ranges": "0 < L < S0 < U, sigma > 0",
+      "assumptions": [
+        "Continuous GBM monitoring, constant drift and volatility, no gaps"
+      ],
+      "derivation_origin": "Standard Brownian hitting time (Shreve / Karatzas-Shreve)",
+      "computational_implementation": "core/quant_stochastic.py:barrier_hitting_probability",
+      "numerical_example": {
+        "inputs": "S0=100, U=110, L=90, mu=0.05, sigma=0.2",
+        "output": "approx 0.54"
+      },
+      "edge_cases": [
+        "Zero drift-adjusted case nu=0 uses log(S0/L)/log(U/L)"
+      ],
+      "financial_applications": [
+        "Target-hit vs stop-loss-hit probability"
+      ],
+      "known_limitations": "Continuous monitoring overstates hit probabilities vs discrete close-only checks and ignores overnight gaps.",
+      "references": [
+        "Shreve, Stochastic Calculus for Finance II"
+      ],
+      "validation_tests": [
+        "tests/test_quant_stochastic.py"
+      ]
+    },
+    {
+      "formula_id": "FM-10-01",
+      "name": "KKT & Box-Constrained Quadratic Program",
+      "domain_id": 10,
+      "domain": "Mathematical Optimization",
+      "expression": "min_x 0.5 x^T Q x + c^T x  s.t.  A_eq x = b_eq,  lb <= x <= ub",
+      "symbols": {
+        "Q": "Symmetric PSD Hessian",
+        "c": "Linear term",
+        "A_eq, b_eq": "Equality constraints",
+        "lb, ub": "Bounds"
+      },
+      "input_units": "Matrices/vectors Q, c, A_eq, b_eq, lb, ub",
+      "output_units": "Optimal x*, objective, constraint violation, converged",
+      "valid_parameter_ranges": "Q symmetric PSD",
+      "assumptions": [
+        "Convex quadratic objective & linear feasible set"
+      ],
+      "derivation_origin": "FISTA / KKT linear system",
+      "computational_implementation": "core/quant_optimization.py:solve_qp",
+      "numerical_example": {
+        "inputs": "2D min variance portfolio on simplex",
+        "output": "Global optimum with residual < 1e-6"
+      },
+      "edge_cases": [
+        "Indefinite Q loses convexity guarantees"
+      ],
+      "financial_applications": [
+        "Mean-variance optimization",
+        "Arrow-Debreu SDF"
+      ],
+      "known_limitations": "First-order FISTA slows on severely ill-conditioned Q.",
+      "references": [
+        "Boyd & Vandenberghe, Convex Optimization"
+      ],
+      "validation_tests": [
+        "tests/test_quant_optimization_finance.py"
+      ]
+    },
+    {
+      "formula_id": "FM-11-01",
+      "name": "Kelly & Fractional Kelly Criterion",
+      "domain_id": 11,
+      "domain": "Financial Mathematics",
+      "expression": "f* = (mu - r) / sigma^2 (continuous) or f* = p/a - q/b (discrete odds); f_frac = c * f*",
+      "symbols": {
+        "mu": "Expected return",
+        "r": "Risk-free rate",
+        "sigma": "Volatility",
+        "c": "Kelly fraction in (0,1]"
+      },
+      "input_units": "Decimal rates/vol or binary payoff odds",
+      "output_units": "Optimal capital fraction",
+      "valid_parameter_ranges": "sigma > 0; 0 < p < 1",
+      "assumptions": [
+        "IID returns, frictionless continuous/discrete rebalancing"
+      ],
+      "derivation_origin": "Kelly (1956), Thorp",
+      "computational_implementation": "core/quant_finance_ext.py:kelly_criterion",
+      "numerical_example": {
+        "inputs": "mu=0.12, r=0.04, sigma=0.20",
+        "output": "f* = 2.0"
+      },
+      "edge_cases": [
+        "Negative edge returns f* = 0 for long-only mode"
+      ],
+      "financial_applications": [
+        "Research position sizing"
+      ],
+      "known_limitations": "Unbounded leverage without caps; sensitive to mean estimation error.",
+      "references": [
+        "Thorp (2006), Handbook of Asset and Liability Management"
+      ],
+      "validation_tests": [
+        "tests/test_quant_optimization_finance.py"
+      ]
+    },
+    {
+      "formula_id": "FM-12-01",
+      "name": "HAR-RV Realized Volatility Forecasting",
+      "domain_id": 12,
+      "domain": "Econometrics and Time-Series Mathematics",
+      "expression": "RV_{t+1} = beta_0 + beta_d RV_t^{(d)} + beta_w RV_t^{(w)} + beta_m RV_t^{(m)} + eps_{t+1}",
+      "symbols": {
+        "RV^(d)": "Daily RV",
+        "RV^(w)": "5-day average RV",
+        "RV^(m)": "22-day average RV"
+      },
+      "input_units": "Daily realized variance series (>= 35 obs)",
+      "output_units": "OOS forecasts, RMSE, R2, beta weights",
+      "valid_parameter_ranges": "len >= 35, non-negative RV",
+      "assumptions": [
+        "Chronological train/holdout split without future leakage"
+      ],
+      "derivation_origin": "Corsi (2009) OLS heterogeneous cascade",
+      "computational_implementation": "core/quant_econometrics_ext.py:har_rv",
+      "numerical_example": {
+        "inputs": "Persistent synthetic RV series",
+        "output": "Positive multi-horizon weights"
+      },
+      "edge_cases": [
+        "Ensure sufficient burn-in >= 22 observations"
+      ],
+      "financial_applications": [
+        "Volatility forecasting",
+        "Option fair-value comparison"
+      ],
+      "known_limitations": "Linear additive cascade may underpredict sudden volatility jumps.",
+      "references": [
+        "Corsi (2009), J. Financial Econometrics"
+      ],
+      "validation_tests": [
+        "tests/test_quant_econometrics_signal.py"
+      ]
+    },
+    {
+      "formula_id": "FM-13-01",
+      "name": "Transfer Entropy & Kullback-Leibler Divergence",
+      "domain_id": 13,
+      "domain": "Signal Processing and Information Theory",
+      "expression": "TE_{X->Y} = sum p(y_{t+1}, y_t, x_t) log2(p(y_{t+1}|y_t,x_t) / p(y_{t+1}|y_t)); D_KL(P||Q) = sum p log2(p/q)",
+      "symbols": {
+        "X,Y": "Time series",
+        "P,Q": "Discrete probability distributions"
+      },
+      "input_units": "Ordered numeric series or probability vectors",
+      "output_units": "Entropy/divergence in bits or nats",
+      "valid_parameter_ranges": "P,Q >= 0, sum=1",
+      "assumptions": [
+        "Discrete histogram binning / stationary finite lag"
+      ],
+      "derivation_origin": "Schreiber (2000), Kullback & Leibler (1951)",
+      "computational_implementation": "core/quant_signal.py:information_metrics",
+      "numerical_example": {
+        "inputs": "Lead-lag Y_{t+1} = X_t + noise",
+        "output": "TE_{X->Y} > TE_{Y->X}"
+      },
+      "edge_cases": [
+        "Small sample histogram bias increases with bin count"
+      ],
+      "financial_applications": [
+        "Lead-lag information flow",
+        "Concept drift PSI"
+      ],
+      "known_limitations": "Sensitive to discretization bin count.",
+      "references": [
+        "Schreiber (2000), Physical Review Letters"
+      ],
+      "validation_tests": [
+        "tests/test_quant_econometrics_signal.py"
+      ]
+    },
+    {
+      "formula_id": "FM-14-01",
+      "name": "Black-Scholes-Merton 1st, 2nd & 3rd Order Greeks",
+      "domain_id": 14,
+      "domain": "Derivatives Pricing Mathematics",
+      "expression": "Vanna = -e^{-qT} n(d1) d2 / sigma; Vomma = Vega * d1 * d2 / sigma; Speed = -(Gamma/S)(1 + d1/(sigma sqrt(T)))",
+      "symbols": {
+        "S": "Spot",
+        "K": "Strike",
+        "T": "Maturity (years)",
+        "r": "Rate",
+        "q": "Dividend yield",
+        "sigma": "Volatility"
+      },
+      "input_units": "Spot/Strike currency, T years, decimal rates/vol",
+      "output_units": "Option price and 13 sensitivities",
+      "valid_parameter_ranges": "S,K,T,sigma > 0",
+      "assumptions": [
+        "European exercise, lognormal spot, constant r, q, sigma"
+      ],
+      "derivation_origin": "Black & Scholes (1973), Merton (1973)",
+      "computational_implementation": "core/quant_derivatives_ext.py:bsm_full_greeks",
+      "numerical_example": {
+        "inputs": "S=100, K=100, T=1, r=0.05, sigma=0.2",
+        "output": "Matches finite differences"
+      },
+      "edge_cases": [
+        "Very short expiry T -> 0 spikes gamma/charm/speed"
+      ],
+      "financial_applications": [
+        "Option portfolio hedging",
+        "Vol-of-vol exposure"
+      ],
+      "known_limitations": "Model sensitivities only; real implied volatility moves dynamically.",
+      "references": [
+        "Haug, Complete Guide to Option Pricing Formulas"
+      ],
+      "validation_tests": [
+        "tests/test_quant_derivatives.py"
+      ]
+    },
+    {
+      "formula_id": "FM-15-01",
+      "name": "Gatheral SVI Total Implied Variance",
+      "domain_id": 15,
+      "domain": "Volatility Mathematics",
+      "expression": "w(k) = a + b * (rho * (k - m) + sqrt((k - m)^2 + sigma^2))",
+      "symbols": {
+        "k": "Log-moneyness ln(K/F)",
+        "a": "Vertical shift",
+        "b": "Slope >= 0",
+        "rho": "|rho| < 1",
+        "m": "Translation",
+        "sigma": "Curvature > 0"
+      },
+      "input_units": "Log-moneyness k, decimal total variance w = IV^2 * T",
+      "output_units": "Fitted w(k), IV(k), Durrleman g(k) butterfly check",
+      "valid_parameter_ranges": "b >= 0, |rho| < 1, sigma > 0, a + b*sigma*sqrt(1-rho^2) >= 0",
+      "assumptions": [
+        "Single expiry slice"
+      ],
+      "derivation_origin": "Gatheral (2004), Gatheral & Jacquier (2014)",
+      "computational_implementation": "core/quant_derivatives_ext.py:svi_fit",
+      "numerical_example": {
+        "inputs": "Synthetic SVI slice",
+        "output": "Recovers params and g(k) >= 0"
+      },
+      "edge_cases": [
+        "Sparse wings can extrapolate negatively without non-negativity constraint"
+      ],
+      "financial_applications": [
+        "Vol surface smoothing",
+        "Static arbitrage screening"
+      ],
+      "known_limitations": "Single-slice SVI does not automatically guarantee calendar-spread monotonicity across expiries.",
+      "references": [
+        "Gatheral & Jacquier (2014), Quantitative Finance"
+      ],
+      "validation_tests": [
+        "tests/test_quant_derivatives.py"
+      ]
+    },
+    {
+      "formula_id": "FM-16-01",
+      "name": "Ornstein-Uhlenbeck Half-Life",
+      "domain_id": 16,
+      "domain": "Quantitative Strategy Mathematics",
+      "expression": "X_{t+1} = c + phi X_t + eps_t; kappa = -ln(phi)/dt; t_{1/2} = ln(2)/kappa",
+      "symbols": {
+        "phi": "AR(1) slope in (0, 1)",
+        "dt": "Time step",
+        "kappa": "Mean-reversion speed"
+      },
+      "input_units": "Ordered spread levels, dt > 0",
+      "output_units": "kappa, theta, sigma_ou, half_life",
+      "valid_parameter_ranges": "0 < phi < 1",
+      "assumptions": [
+        "Stationary AR(1) / OU spread; not a guarantee of future cointegration"
+      ],
+      "derivation_origin": "Exact discrete-time OU correspondence",
+      "computational_implementation": "core/quant_strategies_hft.py:pairs_spread_ou",
+      "numerical_example": {
+        "inputs": "phi = exp(-0.1) at dt=1",
+        "output": "kappa = 0.1, half_life = 6.931"
+      },
+      "edge_cases": [
+        "phi <= 0 or phi >= 1 indicates non-mean-reverting or oscillatory series"
+      ],
+      "financial_applications": [
+        "Pairs trading holding horizon"
+      ],
+      "known_limitations": "Spread parameters shift across regimes.",
+      "references": [
+        "Chan, Algorithmic Trading"
+      ],
+      "validation_tests": [
+        "tests/test_quant_strategies_hft.py"
+      ]
+    },
+    {
+      "formula_id": "FM-17-01",
+      "name": "Almgren-Chriss Optimal Execution Trajectory",
+      "domain_id": 17,
+      "domain": "Market Microstructure and HFT Mathematics",
+      "expression": "kappa_bar = sqrt(lambda * sigma^2 / eta); x_j = X * sinh(kappa_bar (T - t_j)) / sinh(kappa_bar T)",
+      "symbols": {
+        "X": "Total shares",
+        "T": "Horizon",
+        "sigma": "Volatility",
+        "eta": "Temporary impact",
+        "lambda": "Risk aversion"
+      },
+      "input_units": "Shares, time steps, volatility, impact params",
+      "output_units": "Trade schedule, expected cost, execution variance",
+      "valid_parameter_ranges": "X > 0, N >= 1, eta > 0, lambda >= 0",
+      "assumptions": [
+        "Linear permanent & temporary impact, arithmetic Brownian price"
+      ],
+      "derivation_origin": "Almgren & Chriss (2001)",
+      "computational_implementation": "core/quant_strategies_hft.py:almgren_chriss",
+      "numerical_example": {
+        "inputs": "X=10000, N=10, lambda=0",
+        "output": "TWAP 1000 shares/step"
+      },
+      "edge_cases": [
+        "lambda -> 0 recovers TWAP"
+      ],
+      "financial_applications": [
+        "Execution cost budgeting"
+      ],
+      "known_limitations": "Research cost schedule only; ignores dynamic spread/liquidity shocks.",
+      "references": [
+        "Almgren & Chriss (2001), J. Risk"
+      ],
+      "validation_tests": [
+        "tests/test_quant_strategies_hft.py"
+      ]
+    },
+    {
+      "formula_id": "FM-18-01",
+      "name": "Gaussian & Cornish-Fisher VaR & Reverse Stress Shock",
+      "domain_id": 18,
+      "domain": "Risk Mathematics",
+      "expression": "VaR_CF = -(mu + z_CF * sigma); delta_r* = -(L / (w^T Sigma w)) * Sigma w",
+      "symbols": {
+        "z_CF": "Cornish-Fisher skewness/kurtosis adjusted quantile",
+        "L": "Target portfolio loss",
+        "Sigma": "Covariance matrix"
+      },
+      "input_units": "Return vector or weights/covariance/loss threshold",
+      "output_units": "Loss quantile VaR/ES or minimum-Mahalanobis shock vector",
+      "valid_parameter_ranges": "0.5 < conf < 1, L > 0",
+      "assumptions": [
+        "Stationary return moments (Cornish-Fisher valid for mild skewness/kurtosis)"
+      ],
+      "derivation_origin": "Cornish-Fisher expansion & Mahalanobis projection",
+      "computational_implementation": "core/quant_risk_portfolio_fi.py:reverse_stress_test",
+      "numerical_example": {
+        "inputs": "w=[0.6,0.4], L=0.25",
+        "output": "w @ shock == -0.25"
+      },
+      "edge_cases": [
+        "Extreme kurtosis can break Cornish-Fisher monotonicity"
+      ],
+      "financial_applications": [
+        "Tail risk stress testing",
+        "Liquidity-adjusted VaR"
+      ],
+      "known_limitations": "Gaussian minimum-norm shock ignores non-Gaussian tail co-movements.",
+      "references": [
+        "Jorion, Value at Risk"
+      ],
+      "validation_tests": [
+        "tests/test_quant_batch4.py"
+      ]
+    },
+    {
+      "formula_id": "FM-19-01",
+      "name": "Black-Litterman Posterior Returns",
+      "domain_id": 19,
+      "domain": "Portfolio Mathematics",
+      "expression": "E[R] = [(tau Sigma)^{-1} + P^T Omega^{-1} P]^{-1} [(tau Sigma)^{-1} Pi + P^T Omega^{-1} Q]",
+      "symbols": {
+        "Pi": "Implied equilibrium returns",
+        "Sigma": "Covariance matrix",
+        "P": "View matrix",
+        "Q": "View returns",
+        "Omega": "View uncertainty",
+        "tau": "Prior uncertainty scalar"
+      },
+      "input_units": "Decimal returns, covariance",
+      "output_units": "Posterior expected returns & covariance",
+      "valid_parameter_ranges": "tau > 0, Sigma PD, Omega PD",
+      "assumptions": [
+        "Normal return prior and linear Gaussian views"
+      ],
+      "derivation_origin": "Black & Litterman (1992)",
+      "computational_implementation": "core/quant_risk_portfolio_fi.py:black_litterman",
+      "numerical_example": {
+        "inputs": "Zero views P -> recovers Pi",
+        "output": "Posterior return vector"
+      },
+      "edge_cases": [
+        "Near-singular Sigma regularized before inversion"
+      ],
+      "financial_applications": [
+        "Hypothetical portfolio tilting"
+      ],
+      "known_limitations": "Sensitivity to tau and Omega specification.",
+      "references": [
+        "He & Litterman (1999)"
+      ],
+      "validation_tests": [
+        "tests/test_quant_risk_portfolio_fi.py"
+      ]
+    },
+    {
+      "formula_id": "FM-20-01",
+      "name": "Vasicek Zero-Coupon Bond Price",
+      "domain_id": 20,
+      "domain": "Fixed Income, Credit and Interest-Rate Mathematics",
+      "expression": "P(0,T) = A(T) exp(-B(T) r_0), B(T) = (1 - e^{-kappa T})/kappa",
+      "symbols": {
+        "r_0": "Initial short rate",
+        "kappa": "Mean reversion > 0",
+        "theta": "Long-run mean",
+        "sigma": "Rate vol > 0",
+        "T": "Maturity"
+      },
+      "input_units": "Decimal rates, years T > 0",
+      "output_units": "Bond price P(0,T) & spot yield y(T)",
+      "valid_parameter_ranges": "kappa > 0, sigma >= 0, T > 0",
+      "assumptions": [
+        "Gaussian short rate allows negative rates with positive probability"
+      ],
+      "derivation_origin": "Vasicek (1977)",
+      "computational_implementation": "core/quant_risk_portfolio_fi.py:short_rate_bond",
+      "numerical_example": {
+        "inputs": "Vasicek r0=0.05, kappa=0.5, theta=0.05, sigma=0.01, T=5",
+        "output": "Analytic affine price"
+      },
+      "edge_cases": [
+        "Small kappa -> B(T) approaches T via Taylor series"
+      ],
+      "financial_applications": [
+        "Interest-rate term structure"
+      ],
+      "known_limitations": "Single-factor affine model.",
+      "references": [
+        "Vasicek (1977), J. Financial Economics"
+      ],
+      "validation_tests": [
+        "tests/test_quant_risk_portfolio_fi.py"
+      ]
+    },
+    {
+      "formula_id": "FM-20-02",
+      "name": "Hull-White Analytical Zero-Coupon Bond Option",
+      "domain_id": 20,
+      "domain": "Fixed Income, Credit and Interest-Rate Mathematics",
+      "expression": "C(0,T,S,K) = P(0,S) Phi(h) - K P(0,T) Phi(h - sigma_P); sigma_P = sigma * B(T,S) * sqrt((1 - e^{-2 kappa T})/(2 kappa))",
+      "symbols": {
+        "T": "Option expiry",
+        "S": "Underlying bond maturity > T",
+        "K": "Strike",
+        "kappa": "Mean reversion",
+        "sigma": "Short-rate vol"
+      },
+      "input_units": "Zero curve, kappa > 0, sigma > 0, S > T > 0",
+      "output_units": "Call/put bond option price & vol sigma_P",
+      "valid_parameter_ranges": "S > T > 0, K > 0",
+      "assumptions": [
+        "Single-factor Gaussian Hull-White short rate matched to initial curve"
+      ],
+      "derivation_origin": "Jamshidian / Hull-White (1990)",
+      "computational_implementation": "core/quant_risk_portfolio_fi.py:hull_white_bond_option",
+      "numerical_example": {
+        "inputs": "T=1, S=5, K=0.8",
+        "output": "Call - Put == P(0,5) - K*P(0,1)"
+      },
+      "edge_cases": [
+        "Single-factor Markovian rate dynamics"
+      ],
+      "financial_applications": [
+        "Callable bond & swaption research"
+      ],
+      "known_limitations": "Assumes constant short-rate volatility parameter.",
+      "references": [
+        "Brigo & Mercurio, Interest Rate Models"
+      ],
+      "validation_tests": [
+        "tests/test_quant_batch4.py"
+      ]
+    },
+    {
+      "formula_id": "FM-21-01",
+      "name": "Control-Variate & Quasi-Monte Carlo Estimator",
+      "domain_id": 21,
+      "domain": "Simulation and Computational Probability",
+      "expression": "theta_CV = Y_bar - b * (C_bar - E[C]); b* = Cov(Y, C) / Var(C)",
+      "symbols": {
+        "Y": "Target Monte Carlo payoff",
+        "C": "Zero-cost correlated control with known mean E[C]",
+        "b*": "Variance-minimizing slope"
+      },
+      "input_units": "Sample paths, control mean, seed",
+      "output_units": "Variance-reduced estimate & standard error",
+      "valid_parameter_ranges": "Var(C) > 0",
+      "assumptions": [
+        "Exact known expectation E[C]"
+      ],
+      "derivation_origin": "Glasserman / L'Ecuyer",
+      "computational_implementation": "core/quant_stochastic.py:variance_reduced_mc",
+      "numerical_example": {
+        "inputs": "GBM call payoff controlled by S_T exp(-rT)",
+        "output": "Lower SE than plain MC"
+      },
+      "edge_cases": [
+        "Poor correlation |rho| near 0 offers negligible reduction"
+      ],
+      "financial_applications": [
+        "Exotic option MC pricing"
+      ],
+      "known_limitations": "Bias can arise only if b* is severely overfit on tiny sample size.",
+      "references": [
+        "Glasserman, Monte Carlo Methods in Financial Engineering"
+      ],
+      "validation_tests": [
+        "tests/test_quant_stochastic.py"
+      ]
+    },
+    {
+      "formula_id": "FM-22-01",
+      "name": "Bellman Optimal Action-Value Function (MDP / Q-Learning)",
+      "domain_id": 22,
+      "domain": "Game Theory and Decision Mathematics",
+      "expression": "Q*(s, a) = R(s, a) + gamma * sum_{s'} P(s' | s, a) max_{a'} Q*(s', a')",
+      "symbols": {
+        "Q(s,a)": "Action value",
+        "gamma": "Discount factor in [0, 1)",
+        "R": "Immediate reward",
+        "P": "Transition kernel"
+      },
+      "input_units": "Finite states, actions, transition rewards, gamma in [0, 1)",
+      "output_units": "Converged V*/Q* and greedy policy",
+      "valid_parameter_ranges": "0 <= gamma < 1",
+      "assumptions": [
+        "Markov transition dynamics & stationary rewards"
+      ],
+      "derivation_origin": "Bellman (1957), Watkins & Dayan (1992)",
+      "computational_implementation": "core/quant_ml_forecasting.py:q_learning_tabular",
+      "numerical_example": {
+        "inputs": "2-state MDP terminal reward 10",
+        "output": "Greedy policy picks action 1"
+      },
+      "edge_cases": [
+        "Sparse exploration leaves unvisited (s,a) at initialization"
+      ],
+      "financial_applications": [
+        "Optimal execution & sequential control hypotheses"
+      ],
+      "known_limitations": "Tabular formulation does not generalize to high-dimensional continuous spaces.",
+      "references": [
+        "Sutton & Barto, Reinforcement Learning"
+      ],
+      "validation_tests": [
+        "tests/test_quant_batch4.py"
+      ]
+    },
+    {
+      "formula_id": "FM-23-01",
+      "name": "Scaled Dot-Product Attention & EM Gaussian Mixture",
+      "domain_id": 23,
+      "domain": "Machine Learning Mathematics",
+      "expression": "Attention(Q,K,V) = softmax(Q K^T / sqrt(d_k)) V; log p(x) = log sum_k pi_k N(x | mu_k, Sigma_k)",
+      "symbols": {
+        "Q,K,V": "Query/Key/Value matrices",
+        "d_k": "Key dimension",
+        "pi_k, mu_k, Sigma_k": "GMM component params"
+      },
+      "input_units": "Numeric feature/attention matrices",
+      "output_units": "Attention weights/outputs or GMM likelihood & BIC",
+      "valid_parameter_ranges": "d_k >= 1, Sigma_k PD",
+      "assumptions": [
+        "Positive covariance regularization for numerical stability"
+      ],
+      "derivation_origin": "Vaswani et al. (2017), Dempster-Laird-Rubin EM (1977)",
+      "computational_implementation": "core/quant_ml_forecasting.py:scaled_dot_product_attention",
+      "numerical_example": {
+        "inputs": "Orthogonal Q/K rows, GMM 2 clusters",
+        "output": "Row-stochastic weights sum to 1"
+      },
+      "edge_cases": [
+        "Large dot products before softmax stabilized via row max shift"
+      ],
+      "financial_applications": [
+        "Sequence factor weighting",
+        "Regime mixture clustering"
+      ],
+      "known_limitations": "GMM EM can converge to local likelihood maxima.",
+      "references": [
+        "Bishop, Pattern Recognition and Machine Learning"
+      ],
+      "validation_tests": [
+        "tests/test_quant_batch4.py"
+      ]
+    },
+    {
+      "formula_id": "FM-24-01",
+      "name": "Murphy 3-Component Brier Score Decomposition",
+      "domain_id": 24,
+      "domain": "Forecasting and Probability Mathematics",
+      "expression": "Brier = Reliability - Resolution + Uncertainty = (1/N) sum n_k (f_k - o_k)^2 - (1/N) sum n_k (o_k - o_bar)^2 + o_bar(1 - o_bar)",
+      "symbols": {
+        "f_k": "Bin mean forecast prob",
+        "o_k": "Bin observed frequency",
+        "o_bar": "Overall base rate",
+        "n_k": "Bin count"
+      },
+      "input_units": "Forecast probabilities in [0,1], binary outcomes {0,1}",
+      "output_units": "Exact Brier = REL - RES + UNC, calibration bins",
+      "valid_parameter_ranges": "0 <= p <= 1, y in {0,1}",
+      "assumptions": [
+        "Discretized probability bins"
+      ],
+      "derivation_origin": "Murphy (1973)",
+      "computational_implementation": "core/quant_ml_forecasting.py:brier_decomposition_reliability",
+      "numerical_example": {
+        "inputs": "Synthetic calibrated probabilities",
+        "output": "Brier == rel - res + unc"
+      },
+      "edge_cases": [
+        "Empty bins skipped safely in summation"
+      ],
+      "financial_applications": [
+        "Probability forecast auditing",
+        "Reliability diagrams"
+      ],
+      "known_limitations": "Decomposition estimates depend slightly on bin edges.",
+      "references": [
+        "Murphy (1973), J. Applied Meteorology"
+      ],
+      "validation_tests": [
+        "tests/test_quant_ml_backtesting.py"
+      ]
+    },
+    {
+      "formula_id": "FM-25-01",
+      "name": "Probabilistic & Deflated Sharpe Ratio (PSR / DSR)",
+      "domain_id": 25,
+      "domain": "Backtesting and Performance Mathematics",
+      "expression": "PSR(SR*) = Phi((SR - SR*) * sqrt(n-1) / sqrt(1 - g3*SR + (g4-1)/4 * SR^2))",
+      "symbols": {
+        "SR": "Observed Sharpe ratio",
+        "SR*": "Benchmark or expected max Sharpe across N trials",
+        "g3": "Skewness",
+        "g4": "Kurtosis",
+        "n": "Observations"
+      },
+      "input_units": "Non-annualized per-period Sharpe, sample moments, trial count",
+      "output_units": "PSR/DSR probability in [0, 1]",
+      "valid_parameter_ranges": "n >= 4, g4 > 1",
+      "assumptions": [
+        "Stationary return moments; independent trials approximation for SR*"
+      ],
+      "derivation_origin": "Bailey & López de Prado (2012, 2014)",
+      "computational_implementation": "core/quant_backtesting.py:deflated_sharpe_ratio",
+      "numerical_example": {
+        "inputs": "SR=0.2, n=252, trials=10",
+        "output": "DSR < PSR(0)"
+      },
+      "edge_cases": [
+        "Extreme kurtosis can reduce denominator; guarded > 0"
+      ],
+      "financial_applications": [
+        "Backtest overfitting screening"
+      ],
+      "known_limitations": "Does not replace out-of-sample walk-forward validation.",
+      "references": [
+        "Bailey & López de Prado (2014), J. Portfolio Management"
+      ],
+      "validation_tests": [
+        "tests/test_quant_ml_backtesting.py"
+      ]
+    }
+  ]
+}

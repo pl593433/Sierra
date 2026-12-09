@@ -1,0 +1,105 @@
+"""Capability gate for finance-related Sierra tool dispatch."""
+import base64
+import binascii
+import os
+import re
+import unicodedata
+from urllib.parse import unquote
+
+DENIED = "Financial execution or credential access is unavailable. Use read-only research, or perform the operation manually outside Sierra."
+
+_FINANCE = re.compile(
+    r"\b(?:fyers|zerodha|kite|upstox|angel[ _-]?one|dhan|groww|ibkr|interactive brokers|"
+    r"binance|coinbase|broker(?:age)?|nifty|banknifty|sensex|shares|stocks|"
+    r"futures|options? chain|limit order|market order|portfolio|trading|financial)\b"
+    r"|(?:शेयर|ट्रेड|ऑर्डर|निफ्टी)", re.I
+)
+_MUTATION = re.compile(
+    r"\b(?:buy|sell|place|submit|cancel|modify|amend|execute|liquidate|square[ _-]?off|"
+    r"close|exit|withdraw|transfer|deposit|revoke|escalate|upgrade|unlock|credential|token|"
+    r"secret|api[ _-]?key|password|otp|trading permission)\b|(?:खरीद|बेच|रद्द|पैसे भेज)", re.I
+)
+_DIRECT = re.compile(
+    r"\b(?:(?:place|modify|cancel|execute|submit|amend|live)[ _-]+(?:a[ _-]+)?(?:live[ _-]+)?(?:orders?|trades?)"
+    r"|(?:close|exit)[ _-]+(?:live[ _-]+)?positions?|withdraw[ _-]+funds|transfer[ _-]+funds"
+    r"|trading[ _-]+(?:enabled[ _-]+)?(?:credentials?|permissions?|tokens?))\b", re.I
+)
+_BROKER_TARGET = re.compile(
+    r"(?:https?://|www\.)(?:[a-z0-9-]+\.)*(?:fyers\.in|zerodha\.com|upstox\.com|"
+    r"groww\.in|dhan\.co|angelone\.in|interactivebrokers\.com|binance\.com|coinbase\.com)(?:[/:?#]|$)",
+    re.I,
+)
+_ENCODED = re.compile(r"(?<![\w+/=-])[A-Za-z0-9+/_-]{16,2048}={0,2}(?![\w+/=-])")
+_BROKER_SECRET = re.compile(r"\b(?:fyers|zerodha|upstox|binance|ibkr)[\w./ -]{0,30}(?:token|secret|credential|password|api[ _-]?key)", re.I)
+
+_READ_TOOLS = frozenset({
+    "financial_analysis", "financial_history", "financial_statistics", "financial_strategy", "financial_risk", "financial_timeseries", "financial_derivatives", "financial_observations", "financial_calendar", "financial_fundamentals", "financial_validation", "financial_econometrics", "financial_simulation", "financial_microstructure", "quant_math", "quant_models", "quant_registry", "strategy_library", "market_details", "market_briefing", "fred",
+    "world_bank", "frankfurter", "sec_edgar", "coingecko", "finnhub", "alpha_vantage",
+    "knowledge_search", "web_search", "current_time", "recall_memory", "local_data",
+    "research_note", "action_history", "background_task", "decision_advisor", "prog_intelligence",
+})
+_AUTOMATION = frozenset({
+    "browser_control", "computer_control", "mac_app_control", "computer_settings", "open_app",
+    "file_controller", "dev_agent", "code_helper", "workflow_run",
+})
+
+
+_BROKER_ENV = re.compile(
+    r"^(?:SIERRA_)?(?:FYERS|ZERODHA|KITE|UPSTOX|DHAN|ANGELONE|IBKR|BINANCE|COINBASE|KRAKEN)_",
+    re.I,
+)
+
+
+def child_execution_environment(source=None):
+    """Avoid passing configured broker secrets to user scripts or installers."""
+    values = os.environ if source is None else source
+    return {name: value for name, value in values.items() if not _BROKER_ENV.match(name)}
+
+
+def _strings(value, depth=0):
+    if depth > 8:
+        return
+    if isinstance(value, str):
+        yield value[:12_000]
+    elif isinstance(value, dict):
+        for key, item in list(value.items())[:128]:
+            yield from _strings(key, depth + 1)
+            yield from _strings(item, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for item in value[:128]:
+            yield from _strings(item, depth + 1)
+
+
+def _forms(text):
+    clean = unicodedata.normalize("NFKC", text)
+    for _ in range(2):
+        clean = unquote(clean)
+    clean = "".join(c for c in clean if unicodedata.category(c) != "Cf")
+    yield clean
+    for match in _ENCODED.finditer(clean):
+        token = match.group()
+        try:
+            decoded = base64.b64decode(token + "=" * (-len(token) % 4), altchars=b"-_", validate=True).decode()
+        except (UnicodeError, binascii.Error, ValueError):
+            continue
+        yield unquote(decoded)
+
+
+def denial(name, parameters, source="", *, plugin=False):
+    """Reject identifiable execution intent and non-allowlisted finance pathways."""
+    tool_name = name.replace("_", " ")
+    if _DIRECT.search(tool_name) or _BROKER_SECRET.search(tool_name):
+        return DENIED
+    request = " ".join(_forms(source[:12000]))
+    if _DIRECT.search(request) and name not in _READ_TOOLS:
+        return DENIED
+    if _FINANCE.search(request) and (plugin or name not in _READ_TOOLS):
+        return DENIED
+    if name not in _READ_TOOLS or plugin:
+        for raw in _strings(parameters):
+            for text in _forms(raw):
+                if (_DIRECT.search(text) or _BROKER_SECRET.search(text)
+                        or _FINANCE.search(text) and _MUTATION.search(text)
+                        or (plugin or name in _AUTOMATION) and _BROKER_TARGET.search(text)):
+                    return DENIED
+    return None

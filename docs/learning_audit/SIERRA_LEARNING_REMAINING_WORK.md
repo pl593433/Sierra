@@ -1,0 +1,36 @@
+# Sierra learning remaining work
+
+Phase 7 does not require new capabilities. These are follow-on dependencies or explicitly blocked checks. Sizes are rough implementation complexity, not schedules.
+
+| Priority | Status | Finding | Next action and dependency | Size |
+| --- | --- | --- | --- | --- |
+| P0 | PARTIAL | An instruction-like value can survive and be sent as tagged learning data. No end-to-end injection resistance is proven. | Review model/tool provenance boundaries with an authorized benign red-team suite. Test separate model-side interpretation, and enforce sensitive tool authorization independently of recalled text. Do not weaken existing confirmation gates. | High |
+| P1 | BLOCKED | Live Gemini voice and real learned voice recall were not observed. | User-present microphone test with the existing account, completed transcripts and session restart. See exact steps below. | Small test, unknown fixes |
+| P1 | PARTIAL | Deleted structured records can remain in ordinary history/legacy memory. SQLite snapshots, audit and trials may retain historical IDs and counts. | Define an explicit, reviewable erasure scope, retention policy and data export first. Use SQLite backup API before any authorized production migration or repair. | Medium–high |
+| P1 | PARTIAL | Cross-phase execution is not continuously autonomous. Knowledge and skill selection are siblings. A knowledge payload can crowd out a relevant skill under the context budget. | Evaluate small held-out retrieval fixtures for capacity partitioning, and define a safe evidence-to-plan interface before linking autonomous proposal or reuse. | Medium–high |
+| P1 | PARTIAL | Transcript completion, typed/voice correlation and duplicated user events can be misattributed across phases. Structural lesson dedup is present. | Use explicit turn and source IDs and extend the Gemini callback tests to duplicate, delayed and interleaved events. | Medium |
+| P1 | UNTESTED | Full GUI start/exit, long-lived competing jobs and provider calls that are already inflight at cancellation were not fully exercised. | Use an isolated profile and timeout fixtures for session disconnect, forced kill and restart leases; verify pending futures finish or are abandoned safely. | Medium |
+| P2 | MOCK-ONLY | Wikipedia/Open Library public acquisition and Gemini reflection transport. | With separate user authorization, exercise one public query per enabled adapter and one grounded reflection. Keep budgets at a single request for the test and report consumed calls independently of reservations. | Small–medium |
+| P2 | PARTIAL | Qualification uses strict pattern/title checks and fixed evidence scores; source independence, factual corroboration and publication freshness are not established. | Build attributed holdout examples for temporal and conflicting claims. Separate changed-source invalidation from the existing 30-day review heuristic. | Medium–high |
+| P2 | PARTIAL | Natural learning misses valid paraphrases, and task outcomes are admitted for only four named adapters. Arbitrary reasoning diagnosis is missing. | Collect scoped labeled phrases and adapter contracts. Preserve current behavior outside the tested forms. | Medium |
+| P2 | PARTIAL | Skill proposals are three compatible template families and fixed revisions. No arbitrary composition, software patch creation, or production deployment is supported. | Compare reproducible read-only candidate variants; keep software findings as human handoffs. No autonomous source writes are appropriate. | Medium–high |
+| P2 | UNTESTED | Real-world retrieval usefulness, confidence calibration and post-improvement effectiveness remain unmeasured. | Collect consented, independent feedback before enabling automatic changes. Use comparison cohorts that were not used for tuning. | Medium |
+| P2 | PARTIAL | Learning DB checks schema on each open. SQLite cross-table references lack enforced foreign keys; performance under long-running load is unknown. | Profile a busy isolated session, add redacted dropped-event instrumentation and design migrations with backup/rollback before changing storage. | Medium |
+| P3 | UNTESTED | Live messaging, Google providers, file/device controls, financial integrations and interactive UI. Selected mocked/local regressions passed. | Confirm independently only on eligible read-only surfaces and test accounts. Do not send real messages or trades during verification. | Variable |
+
+No selected test remained failing at handoff. Initial audit defects were reproduced and fixed before the last run. The Google callback initially hit a sandbox bind restriction; its approved localhost-only run passed. An unsupported claim should not be upgraded merely because this focused suite is green.
+
+## Manual verification requiring user participation
+
+### Live Gemini voice and restart recall
+
+1. On your Mac, verify Sierra already has working Gemini and macOS microphone access. Open Sierra normally. To keep the test voice-only, turn off screen watch using Sierra's existing control before speaking. Leave idle research and optional reflection off during this check (`learning research off`, `learning reflection 0`).
+2. In chat type `learning on`, then wake Sierra if needed. Note `learning list` so you can distinguish the synthetic record from earlier entries.
+3. Say **“Hum apne app ko ab <unused synthetic name> kehte hain”** in one turn. Use a made-up name that does not appear in the list. Wait for Sierra's response to finish. Type `learning list` and check that exactly one new applicable correction was saved. The project-name correction slot is global in structured learning: use an isolated profile if you have a real name stored, or restore its prior ID afterward.
+4. Quit Sierra normally and relaunch it. Wake it and ask by voice **“Hamara app kis naam se jaana jaata hai?”** If the wording does not retrieve the relevant context, try **“What is our app called?”** Record whether the answer used the new value, whether only the user's final transcript was saved, and any noticeable delay. An indefinite model reply or wrong answer is a reportable result.
+5. Restore the earlier structured version with `learning rollback <old-id>` if applicable. If this was an isolated test record, `learning delete <test-id>` removes it and its version family from structured learning; ordinary chat history and legacy JSON memory are separate.
+
+### Live provider check and shutdown
+
+1. Keep the idle process and voice check separate. If you want to authorize a small public-provider request, use a public topic and a dedicated session. Set `learning research budget 1 2`, then `learning research on`, and queue `learning gap Wikipedia: what is chromatic aberration?`. Use its ID in `learning research now <id>` and inspect `learning sources` and `learning research status`. If the local index answered first, no live external request was tested.
+2. Return research to its original setting and restore your intended research limits afterward. For shutdown behavior, use an isolated temporary fixture profile to start a harmless local review, cancel it, quit, relaunch and inspect the gap/job state. Do not infer provider cancellation from the app simply closing its window.

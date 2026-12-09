@@ -1,0 +1,30 @@
+# Quantitative Mathematics Implementation Status
+
+- **Current Phase**: Phases 00–12 complete (including Batches 1–4 specialized algorithms & full action-tool wiring).
+- **Preserved Existing Capabilities**: All 28 `core/financial_*.py` engines, 14 `actions/financial_*.py` tools, `config/financial_requirements.json` (1,530 topics), and `core/financial_policy.py` read-only security boundaries preserved without rewrites.
+- **Newly Implemented Core Modules**:
+  - `core/quant_registry.py`
+  - `core/quant_core_math.py`
+  - `core/quant_probability.py`
+  - `core/quant_statistics.py`
+  - `core/quant_stochastic.py`
+  - `core/quant_optimization.py`
+  - `core/quant_finance_ext.py`
+  - `core/quant_econometrics_ext.py`
+  - `core/quant_signal.py`
+  - `core/quant_derivatives_ext.py`
+  - `core/quant_strategies_hft.py`
+  - `core/quant_risk_portfolio_fi.py`
+  - `core/quant_ml_forecasting.py`
+  - `core/quant_backtesting.py`
+- **Newly Implemented Action Tools & Routing**:
+  - `actions/quant_math.py` (`quant_math`)
+  - `actions/quant_models.py` (`quant_models`)
+  - `actions/quant_registry.py` (`quant_registry`)
+  - `core/financial_policy.py` (`_READ_TOOLS` updated), `main.py` (`private_tool` updated), `core/prompt.txt` (routing guidance added)
+- **Modified Existing Files**: `core/financial_policy.py`, `main.py`, `core/prompt.txt`.
+- **New Dependencies**: None (`numpy 2.5.3` + Python 3.12 stdlib only).
+- **Data & Resource Limitations**:
+  - Live/historical tick & L2 order-book datasets are not bundled; HFT liquidity estimators return `DATA_REQUIRED` when data is omitted (`QM-17-03`).
+  - Abstract measure-theoretic axioms (sigma-algebras, Lebesgue convergence theorems) are tracked as `KNOWLEDGE_ONLY` (`QM-07-02`).
+  - Quantitative outputs are deterministic/synthetic research computations only; live execution remains permanently disabled.
