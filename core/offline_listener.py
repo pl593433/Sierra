@@ -92,6 +92,8 @@ class OfflineSpeechRecognizer:
         timeout_sec: float = 8.0,
         silence_sec: float = 1.8,
         initial_audio: list[bytes] | None = None,
+        *,
+        local_only: bool = False,
     ) -> str:
         """Listen to the microphone until user finishes speaking or timeout.
         Returns the recognized transcript string.
@@ -162,7 +164,7 @@ class OfflineSpeechRecognizer:
 
         # If online, try Google Speech Recognition for high-precision Hindi/English
         from core.offline_agent import is_online
-        if is_online() and all_pcm:
+        if not local_only and all_pcm and is_online():
             try:
                 import speech_recognition as sr
                 recognizer = sr.Recognizer()

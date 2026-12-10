@@ -97,19 +97,6 @@ def _has_error(output: str) -> bool:
     return any(s in output.lower() for s in error_signals)
 
 
-def _take_screenshot() -> Path | None:
-    try:
-        import pyautogui
-        screenshot_path = Path.home() / "Desktop" / f"sierra_debug_{int(time.time())}.png"
-        screenshot = pyautogui.screenshot()
-        screenshot.save(str(screenshot_path))
-        print(f"[Code] 📸 Screenshot: {screenshot_path}")
-        return screenshot_path
-    except Exception as e:
-        print(f"[Code] ⚠️ Screenshot failed: {e}")
-        return None
-
-
 _VALID_INTENTS = {"write", "edit", "explain", "run", "build", "screen_debug", "optimize"}
 
 
@@ -446,9 +433,16 @@ def _screen_debug_action(description, file_path, player, speak=None) -> str:
     print("[Code] 📸 Capturing screen for debug...")
 
 
-    screenshot_path = _take_screenshot()
-    if not screenshot_path:
-        return "Could not take screenshot, sir. Please make sure PyAutoGUI is installed."
+    from actions.screen_processor import _capture_screen
+    from core.screen_privacy import ScreenCaptureBlocked, access
+
+    ticket = access.ticket()
+    try:
+        image_bytes, image_type = _capture_screen(ticket)
+    except ScreenCaptureBlocked as exc:
+        return str(exc)
+    except Exception:
+        return "Sierra could not capture a protected screenshot."
 
 
     file_content = ""
@@ -459,8 +453,6 @@ def _screen_debug_action(description, file_path, player, speak=None) -> str:
 
     try:
         from google.genai import types
-
-        image_bytes  = screenshot_path.read_bytes()
 
         user_question = description or "What error or problem do you see on the screen? How can it be fixed?"
 
@@ -490,21 +482,24 @@ Please:
 Be specific and actionable. If you see an error message, quote it exactly."""
 
         contents = [
-            types.Part.from_bytes(data=image_bytes, mime_type="image/png"),
+            types.Part.from_bytes(data=image_bytes, mime_type=image_type),
             analysis_prompt,
         ]
 
-        response = gemini.call(contents, tier=gemini.SMART, timeout_ms=45_000)
+        with gemini.client(timeout_ms=45000) as client:
+            access.require(ticket)
+            response = client.models.generate_content(
+                model="gemini-flash-latest", contents=contents,
+                config=types.GenerateContentConfig(
+                    http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
+                ),
+            )
+        access.require(ticket)
         if response is None:
             return "Sir, I couldn't reach Gemini to analyse that screenshot."
 
         analysis = (response.text or "").strip()
         print(f"[Code] ✅ Screen analysis complete")
-
-        try:
-            screenshot_path.unlink()
-        except Exception:
-            pass
 
         if can_save_full_file:
 
@@ -546,13 +541,10 @@ Be specific and actionable. If you see an error message, quote it exactly."""
 
         return analysis
 
-    except Exception as e:
-
-        try:
-            screenshot_path.unlink()
-        except Exception:
-            pass
-        return f"Screen analysis failed: {e}"
+    except ScreenCaptureBlocked as exc:
+        return str(exc)
+    except Exception:
+        return "Screen analysis failed. Check Gemini availability and try again."
 
 
 def code_helper(

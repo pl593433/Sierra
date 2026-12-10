@@ -74,13 +74,11 @@ Sierra's default voice is Kore. The desktop interface uses white text on black, 
 
 ## Screen watch and voice privacy
 
-Screen watch is on by default. While SIERRA is awake, it sends one compressed
-desktop screenshot to the Gemini Live session about every five seconds. Frames
-are held only long enough to send and are not saved by SIERRA. Say **"Sierra, stop
-watching my screen"** to disable it, or **"Sierra, watch my screen"** to enable it
-again. It pauses while SIERRA is asleep and while Windows is showing its secure
-sign-in/UAC desktop. The five-second interval is a low-rate view, not a video
-recording.
+Screen sharing starts **off** each time Sierra launches. Use the monitor icon
+beside the camera button to enable it. While Sierra is awake, it can share a
+desktop frame with Gemini about every five seconds. Visible passwords, OTPs,
+API keys and email can be included in shared frames. Automatic frames stay in
+memory. Clicking the monitor icon again blocks capture and drops pending frames.
 
 While asleep, microphone audio is processed locally for **Wake up** or **Turn on** and is not sent to Gemini. The wake phrase detects words; it does
 not identify Vedant's voice, so another person who says the phrase can wake SIERRA.

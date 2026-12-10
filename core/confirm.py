@@ -164,9 +164,10 @@ def reply_choice(text: str) -> Optional[bool]:
     return None
 
 
-def pending_ticket(*, voice_ready=False) -> Optional[float]:
+def pending_ticket(*, voice_ready=False, key=None) -> Optional[float]:
     with _lock:
-        if _pending and time.monotonic() - _pending.at <= TIMEOUT_SECONDS:
+        if (_pending and (key is None or _pending.key == key)
+                and time.monotonic() - _pending.at <= TIMEOUT_SECONDS):
             if not voice_ready or _pending.voice_ready:
                 return _pending.at
         return None

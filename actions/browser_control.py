@@ -1347,10 +1347,18 @@ class _BrowserSession:
         return "No active tab to close."
 
     async def screenshot(self, path: str = None) -> str:
-        page = await self._get_page()
+        from core.screen_privacy import access
+
+        ticket = access.ticket()
         try:
+            access.require(ticket)
+            page = await self._get_page()
             save_path = path or str(Path.home() / "Desktop" / "sierra_screenshot.png")
-            await page.screenshot(path=save_path, full_page=False)
+            access.require(ticket)
+            image = await page.screenshot(type="jpeg" if Path(save_path).suffix.lower() in {".jpg", ".jpeg"} else "png",
+                                          full_page=False)
+            access.require(ticket)
+            Path(save_path).write_bytes(image)
             return f"Screenshot saved: {save_path}"
         except Exception as e:
             return f"Screenshot error: {e}"

@@ -66,8 +66,10 @@ class SystemOutput:
             self._worker.stdin.write(struct.pack("!I", len(pcm)))
             self._worker.stdin.write(pcm)
             self._worker.stdin.flush()
-            if self._worker.stdout.read(1) != b"\x01":
+            status = self._worker.stdout.read(1)
+            if status not in {b"\x01", b"\x02"}:
                 raise OSError("macOS audio output stopped.")
+            return status == b"\x02"
 
     def stop(self):
         self.close()
@@ -103,8 +105,8 @@ def _play():
             pcm = incoming.read(size)
             if len(pcm) != size:
                 return
-            stream.write(pcm)
-            outgoing.write(b"\x01")
+            underflowed = stream.write(pcm)
+            outgoing.write(b"\x02" if underflowed else b"\x01")
             outgoing.flush()
 
 

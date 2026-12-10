@@ -1,27 +1,12 @@
-"""
-Screen & webcam capture for SIERRA vision.
-
-Provides the two capture entry points main.py uses — `_capture_screen()` and
-`_capture_camera()` — plus their helpers (compression, camera auto-detection,
-config access). main.py grabs a frame here on demand, then injects it into the
-main Gemini Live session; there is no separate vision session here.
-"""
+"""Desktop screenshots for Sierra's existing screen-vision path."""
 from __future__ import annotations
 
 import io
-import json
+import os
 import sys
-from pathlib import Path
-
-import numpy as np
-
-from config import get_os as _get_os
-
-try:
-    import cv2
-    _CV2 = True
-except ImportError:
-    _CV2 = False
+import threading
+from functools import lru_cache
+from core.screen_privacy import access
 
 try:
     import mss
@@ -37,35 +22,114 @@ except ImportError:
     _PIL = False
 
 
-def _base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
-
-
-_BASE        = _base_dir()
-_CONFIG_PATH = _BASE / "config" / "api_keys.json"
-
-
-def _load_config() -> dict:
-    try:
-        return json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-
-
-def _save_config_key(key: str, value) -> None:
-    try:
-        cfg = _load_config()
-        cfg[key] = value
-        _CONFIG_PATH.write_text(json.dumps(cfg, indent=4), encoding="utf-8")
-    except Exception as e:
-        print(f"[Vision] ⚠️  Could not save config key '{key}': {e}")
-
-
 _IMG_MAX_W = 1280
 _IMG_MAX_H = 720
 _JPEG_Q    = 82
+
+
+class PreviewProtectionError(RuntimeError):
+    pass
+
+
+@lru_cache(maxsize=1)
+def _screen_capture_classes():
+    import ctypes
+    import objc
+
+    framework = ctypes.CDLL("/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit")
+    for name, selector, index, result_type in (
+        (b"SCShareableContent", b"getShareableContentWithCompletionHandler:", 2, b"@"),
+        (b"SCScreenshotManager", b"captureImageWithFilter:configuration:completionHandler:", 4, b"^{CGImage=}"),
+    ):
+        objc.registerMetaDataForSelector(name, selector, {"arguments": {index: {"callable": {
+            "retval": {"type": b"v"},
+            "arguments": {0: {"type": b"^v"}, 1: {"type": result_type}, 2: {"type": b"@"}},
+        }}}})
+    names = ("SCShareableContent", "SCContentFilter", "SCStreamConfiguration", "SCScreenshotManager")
+    return framework, tuple(objc.lookUpClass(name) for name in names)
+
+
+def _await_mac_capture(register):
+    done = threading.Event()
+    result = []
+
+    def complete(value, error):
+        result.append((value, error))
+        done.set()
+
+    register(complete)
+    if not done.wait(4) or result[0][0] is None or result[0][1] is not None:
+        raise PreviewProtectionError("macOS application exclusion did not complete.")
+    return result[0][0]
+
+
+def _mac_grab_without_sierra(bounds):
+    import Quartz as q
+    from Foundation import NSArray, NSMutableData
+
+    if not q.CGPreflightScreenCaptureAccess():
+        raise PreviewProtectionError("Screen capture permission is unavailable.")
+    _, (content_class, filter_class, config_class, screenshot_class) = _screen_capture_classes()
+    content = _await_mac_capture(content_class.getShareableContentWithCompletionHandler_)
+    own_application = next((app for app in content.applications() if app.processID() == os.getpid()), None)
+    display_id = q.CGMainDisplayID()
+    if bounds is not None:
+        display_id = None
+        for candidate in content.displays():
+            rect = q.CGDisplayBounds(candidate.displayID())
+            if (*rect.origin, *rect.size) == bounds:
+                display_id = candidate.displayID()
+                break
+    display = next((item for item in content.displays() if item.displayID() == display_id), None)
+    if own_application is None or display is None:
+        raise PreviewProtectionError("Could not identify the Sierra application and target display.")
+    capture_filter = filter_class.alloc().initWithDisplay_excludingApplications_exceptingWindows_(
+        display, NSArray.arrayWithObject_(own_application), NSArray.array(),
+    )
+    if capture_filter is None:
+        raise PreviewProtectionError("macOS could not construct the Sierra exclusion filter.")
+    config = config_class.alloc().init()
+    config.setWidth_(q.CGDisplayPixelsWide(display_id))
+    config.setHeight_(q.CGDisplayPixelsHigh(display_id))
+    image = _await_mac_capture(
+        lambda callback: screenshot_class.captureImageWithFilter_configuration_completionHandler_(
+            capture_filter, config, callback,
+        ),
+    )
+    data = NSMutableData.data()
+    destination = q.CGImageDestinationCreateWithData(data, "public.png", 1, None)
+    if destination is None:
+        raise PreviewProtectionError("Could not allocate the protected screenshot encoder.")
+    q.CGImageDestinationAddImage(destination, image, None)
+    if not q.CGImageDestinationFinalize(destination):
+        raise PreviewProtectionError("Could not encode the protected screenshot.")
+    with PIL.Image.open(io.BytesIO(bytes(data))) as decoded:
+        return decoded.convert("RGB")
+
+
+def desktop_grab(grab, bounds=None, *, ticket=None):
+    """Protect any desktop capture that could contain the local camera preview."""
+    from core.camera_service import camera_service
+
+    if ticket is None:
+        ticket = access.ticket()
+    access.require(ticket)
+    generation, protected = camera_service.screenshot_state()
+    if protected:
+        try:
+            if sys.platform != "darwin":
+                raise PreviewProtectionError("Window exclusion is unavailable.")
+            image = _mac_grab_without_sierra(bounds)
+        except Exception:
+            raise PreviewProtectionError(
+                "Screenshot paused: Sierra could not exclude its camera preview. Turn the camera off to capture the desktop."
+            ) from None
+    else:
+        image = grab()
+    access.require(ticket)
+    if not protected and camera_service.screenshot_state()[0] != generation:
+        raise PreviewProtectionError("Screenshot discarded because camera preview state changed during capture.")
+    return image
 
 
 def _compress(img_bytes: bytes, source_format: str = "PNG") -> tuple[bytes, str]:
@@ -83,82 +147,27 @@ def _compress(img_bytes: bytes, source_format: str = "PNG") -> tuple[bytes, str]
         return img_bytes, f"image/{source_format.lower()}"
 
 
-def _capture_screen() -> tuple[bytes, str]:
-
+def _capture_screen(ticket) -> tuple[bytes, str]:
+    access.require(ticket)
     if not _MSS:
         raise RuntimeError("mss is not installed. Run: pip install mss")
 
     with mss.mss() as sct:
         monitors = sct.monitors          # [0] = all combined, [1..n] = real screens
         target   = monitors[1] if len(monitors) > 1 else monitors[0]
-        shot     = sct.grab(target)
-        png      = mss.tools.to_png(shot.rgb, shot.size)
+        bounds = tuple(target[key] for key in ("left", "top", "width", "height"))
 
+        def capture():
+            shot = sct.grab(target)
+            return mss.tools.to_png(shot.rgb, shot.size)
+
+        png = desktop_grab(capture, bounds, ticket=ticket)
+        if not isinstance(png, bytes):
+            buf = io.BytesIO()
+            png.save(buf, format="PNG")
+            png = buf.getvalue()
+
+    access.require(ticket)
     return _compress(png, "PNG")
 
 
-def _cv2_backend() -> int:
-    """Return the best OpenCV camera backend for the current OS."""
-    if not _CV2:
-        return 0
-    os_name = _get_os()
-    if os_name == "windows":
-        return cv2.CAP_DSHOW
-    if os_name == "mac":
-        return cv2.CAP_AVFOUNDATION
-    return cv2.CAP_ANY
-
-
-def _probe_camera(index: int, backend: int, warmup: int = 5) -> bool:
-
-    if not _CV2:
-        return False
-    cap = cv2.VideoCapture(index, backend)
-    if not cap.isOpened():
-        cap.release()
-        return False
-    for _ in range(warmup):
-        cap.read()
-    ret, frame = cap.read()
-    cap.release()
-    if not ret or frame is None:
-        return False
-    return bool(np.mean(frame) > 8)
-
-
-def _detect_camera_index() -> int:
-
-    backend = _cv2_backend()
-    print("[Vision] 🔍 Auto-detecting camera...")
-    for idx in range(6):
-        if _probe_camera(idx, backend):
-            print(f"[Vision] ✅ Camera found at index {idx}")
-            _save_config_key("camera_index", idx)
-            return idx
-        print(f"[Vision] ⚠️  Camera index {idx}: no usable frame")
-
-    print("[Vision] ⚠️  No camera found — defaulting to index 0")
-    _save_config_key("camera_index", 0)
-    return 0
-
-
-def _get_camera_index() -> int:
-    cfg = _load_config()
-    if "camera_index" in cfg:
-        return int(cfg["camera_index"])
-    return _detect_camera_index()
-
-
-def _capture_camera() -> tuple[bytes, str]:
-    from core.camera_service import CameraError, camera_service
-    # A request owns the service only for the duration of this frame. If the UI
-    # toggle already started it, reuse that session and never open a second one.
-    was_active = camera_service.active
-    if not was_active:
-        camera_service.start(_get_camera_index())
-    try:
-        return camera_service.frame(), "image/jpeg"
-    except CameraError:
-        if not was_active:
-            camera_service.stop()
-        raise

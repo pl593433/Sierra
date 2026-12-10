@@ -19,16 +19,16 @@ else:
     _WIN_HIDE: dict = {}
 
 from PyQt6.QtCore import (
-    QMimeData, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal,
+    QMimeData, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal,
 )
 from PyQt6.QtGui import (
     QAction, QColor, QDragEnterEvent, QDropEvent, QFont, QIcon,
-    QFontDatabase, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap, QShortcut, QTextCursor,
+    QFontDatabase, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap, QShortcut, QTextCursor,
 )
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QMainWindow, QMenu, QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter,
-    QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar, QSystemTrayIcon, QMessageBox,
+    QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QWidgetAction, QProgressBar, QSystemTrayIcon, QMessageBox,
 )
 
 def _base_dir() -> Path:
@@ -443,6 +443,12 @@ def _dash_icon(name: str) -> QIcon:
         line((16, 10), (20, 8), (20, 17), (16, 15))
         if name == "camera_off":
             line((2, 3), (20, 21))
+    elif name in ("screen", "screen_off"):
+        painter.drawRoundedRect(QRectF(2, 4, 18, 12), 2, 2)
+        line((11, 16), (11, 20))
+        line((7, 20), (15, 20))
+        if name == "screen_off":
+            line((2, 2), (20, 21))
     elif name == "find":
         painter.drawEllipse(QRectF(3, 3, 11, 11))
         line((12.5, 12.5), (19, 19))
@@ -455,11 +461,17 @@ def _dash_icon(name: str) -> QIcon:
         line((6, 6), (7, 19), (15, 19), (16, 6))
         line((10, 9), (10, 16))
         line((12, 9), (12, 16))
-    elif name == "mic":
+    elif name in ("mic", "mic_off"):
         painter.drawRoundedRect(QRectF(8, 2, 6, 12), 3, 3)
         painter.drawArc(QRectF(5, 5, 12, 12), 180 * 16, 180 * 16)
         line((11, 17), (11, 20))
         line((8, 20), (14, 20))
+        if name == "mic_off":
+            line((2, 2), (20, 21))
+    elif name == "dashboard":
+        painter.drawRoundedRect(QRectF(2, 4, 18, 14), 2, 2)
+        line((2, 8), (20, 8))
+        line((8, 8), (8, 18))
     elif name == "calendar":
         painter.drawRoundedRect(QRectF(3, 5, 16, 14), 2, 2)
         line((3, 9), (19, 9))
@@ -741,77 +753,6 @@ class _DropCanvas(QWidget):
             z.mousePressEvent(e)
 
 
-class _CameraPreview(QWidget):
-    """Floating overlay that briefly shows what the camera captured."""
-
-    _W, _H = 244, 188
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        _set_plain_style(self, f"""
-            _CameraPreview {{
-                background: rgba(0, 6, 10, 242);
-                border: 1px solid {C.PRI};
-                border-radius: 6px;
-            }}
-        """)
-        self.setFixedWidth(self._W)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 5, 6, 6)
-        lay.setSpacing(4)
-
-        hdr = QHBoxLayout()
-        title = QLabel("◈  VISUAL INPUT")
-        title.setFont(_ui_font(7, QFont.Weight.Bold))
-        _set_plain_style(title, f"color: {C.PRI}; background: transparent;")
-        hdr.addWidget(title)
-        hdr.addStretch()
-        close_btn = QPushButton("✕")
-        close_btn.setFixedSize(16, 16)
-        close_btn.setFont(_ui_font(8))
-        _set_plain_style(close_btn,
-            f"color: {C.TEXT_DIM}; background: transparent; border: none;"
-        )
-        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.clicked.connect(self.hide)
-        hdr.addWidget(close_btn)
-        lay.addLayout(hdr)
-
-        self._img_lbl = QLabel()
-        self._img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        _set_plain_style(self._img_lbl, "background: transparent;")
-        lay.addWidget(self._img_lbl)
-
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self.hide)
-
-        self.hide()
-
-    def show_frame(self, img_bytes: bytes) -> None:
-        px = QPixmap()
-        px.loadFromData(img_bytes)
-        if not px.isNull():
-            max_w = self._W - 12
-            scaled = px.scaled(
-                max_w, 160,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            self._img_lbl.setPixmap(scaled)
-            self._img_lbl.setFixedSize(scaled.width(), scaled.height())
-            self.adjustSize()
-        self.show()
-        self.raise_()
-        self._timer.start(6_000)   # auto-dismiss after 6 s
-
-    def clear_frame(self) -> None:
-        """Remove the last rendered frame immediately; camera OFF is a hard clear."""
-        self._timer.stop()
-        self._img_lbl.clear()
-        self.hide()
 
 
 class SetupOverlay(QWidget):
@@ -1211,28 +1152,10 @@ class CustomizeOverlay(QWidget):
         cg_lay.addWidget(reset_cog_btn)
         lay.addWidget(self._cog_panel)
 
-        # Camera and Vision — opt-in controls. A session is never persisted;
-        # these are only preferences for how an explicitly enabled camera is used.
-        from memory.config_manager import get_camera_preferences, VISION_MODES
-        vp = get_camera_preferences()
         lay.addWidget(_dash_label("Camera & Vision", 11, "#b9b9b9"))
-        self._vision_mode = QComboBox()
-        self._vision_mode.setStyleSheet(_SETTINGS_COMBO)
-        for value, label in (("on_demand", "On demand (default)"),
-                              ("smart_awareness", "Smart awareness"),
-                              ("live_vision", "Live vision (higher API use)")):
-            self._vision_mode.addItem(label, value)
-        self._vision_mode.setCurrentIndex(max(0, self._vision_mode.findData(vp["processing_mode"])))
-        lay.addWidget(self._vision_mode)
-        self._vision_preview_cb = QCheckBox("Show optional camera preview")
-        self._vision_proactive_cb = QCheckBox("Allow proactive visual suggestions")
-        self._vision_background_cb = QCheckBox("Allow background vision when minimized")
-        self._vision_memory_cb = QCheckBox("Allow visual memory (off by default)")
-        for cb, key in ((self._vision_preview_cb, "preview"), (self._vision_proactive_cb, "proactive"),
-                        (self._vision_background_cb, "background"), (self._vision_memory_cb, "visual_memory")):
-            cb.setChecked(bool(vp[key]))
-            cb.setStyleSheet("color: #b9b9b9; font-size: 10px;")
-            lay.addWidget(cb)
+        note = _dash_label("When the camera is on, asking Sierra to analyze it can send one full frame to Gemini.", 10, "#b9b9b9")
+        note.setWordWrap(True)
+        lay.addWidget(note)
 
         self._cog_toggle_btn.clicked.connect(self._toggle_cognitive_panel)
         self._cog_enabled.toggled.connect(self._sync_cognitive_controls_enabled)
@@ -1349,14 +1272,6 @@ class CustomizeOverlay(QWidget):
             out[key] = round(sl.value() / 100.0, 3)
         return out
 
-    def camera_preferences(self) -> dict[str, object]:
-        return {
-            "processing_mode": str(self._vision_mode.currentData() or "on_demand"),
-            "preview": self._vision_preview_cb.isChecked(),
-            "proactive": self._vision_proactive_cb.isChecked(),
-            "background": self._vision_background_cb.isChecked(),
-            "visual_memory": self._vision_memory_cb.isChecked(),
-        }
 
     def _cancel(self):
         self.hide()
@@ -2906,8 +2821,46 @@ class PluginSettingsOverlay(QWidget):
         _style_settings_label(lbl)
 
 
+def _join_mac_spaces(widget):
+    if sys.platform != "darwin" or QApplication.platformName() != "cocoa":
+        return
+
+    try:
+        import AppKit
+        import objc
+    except ImportError:
+        return
+
+    # The Cocoa Qt backend returns an NSView pointer from winId().
+    view = objc.objc_object(c_void_p=int(widget.winId()))
+    window = view.window()
+    if window is None:
+        return
+
+    # Qt's tool and popup windows default to MoveToActiveSpace, which is
+    # mutually exclusive with CanJoinAllSpaces.
+    behavior = window.collectionBehavior()
+    behavior &= ~(AppKit.NSWindowCollectionBehaviorMoveToActiveSpace
+                  | AppKit.NSWindowCollectionBehaviorFullScreenPrimary
+                  | AppKit.NSWindowCollectionBehaviorFullScreenNone)
+    behavior |= (AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
+                 | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary)
+    if AppKit.NSAppKitVersionNumber >= AppKit.NSAppKitVersionNumber13_0:
+        join_apps = getattr(AppKit, "NSWindowCollectionBehaviorCanJoinAllApplications", 0)
+        if join_apps:
+            behavior &= ~(AppKit.NSWindowCollectionBehaviorPrimary | AppKit.NSWindowCollectionBehaviorAuxiliary)
+            behavior |= join_apps
+    window.setCollectionBehavior_(behavior)
+
+
+class _FloatingControlsMenu(QMenu):
+    def showEvent(self, event):
+        _join_mac_spaces(self)
+        super().showEvent(event)
+
+
 class MiniAssistantIcon(QWidget):
-    """Small floating SIERRA control; the full dashboard stays hidden until asked."""
+    """Floating shortcut to Sierra's privacy controls and dashboard."""
 
     _SIZE = 48
 
@@ -2918,6 +2871,7 @@ class MiniAssistantIcon(QWidget):
         self._drag_offset = None
         self._press_pos = None
         self._dragged = False
+        self._logo = QIcon(str(BASE_DIR / "config" / "sierra.ico"))
         self.setWindowFlags(
             Qt.WindowType.Tool
             | Qt.WindowType.FramelessWindowHint
@@ -2925,10 +2879,12 @@ class MiniAssistantIcon(QWidget):
             | Qt.WindowType.WindowDoesNotAcceptFocus
         )
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setFixedSize(self._SIZE, self._SIZE)
-        _set_plain_style(self, "background: black;")
-        self.setToolTip("SIERRA is ready · click to open · right-click for settings")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAccessibleName("Sierra quick controls")
 
         self._move_to_corner()
 
@@ -2942,21 +2898,71 @@ class MiniAssistantIcon(QWidget):
 
     def set_state(self, state: str):
         self._state = str(state or "LISTENING").upper()
-        self.setVisible(self._state != "SLEEPING")
-        self.setToolTip(f"SIERRA · {self._state} · click to open · right-click for options")
+        self.setVisible(self._window._ready)
+        self.setToolTip(f"SIERRA · {self._state} · click for quick controls")
+
+    def showEvent(self, event):
+        _join_mac_spaces(self)
+        super().showEvent(event)
 
     def paintEvent(self, _event):
         painter = QPainter(self)
-        painter.fillRect(self.rect(), Qt.GlobalColor.black)
-        painter.setPen(Qt.GlobalColor.white)
-        painter.setFont(_ui_font(9, QFont.Weight.Bold))
-        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Sierra")
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(Qt.GlobalColor.black)
+        painter.setPen(QPen(QColor("#737373"), 1.0))
+        painter.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+        self._logo.paint(painter, self.rect().adjusted(8, 8, -8, -8))
 
-    def _toggle_controls(self):
-        if self._window.isVisible() and not self._window.isMinimized():
-            self._window.hide()
-            return
-        self._open_controls()
+    def _show_quick_controls(self):
+        menu = self._new_menu()
+        row = QWidget(menu)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(6)
+        row.setStyleSheet(
+            "QPushButton { background: #191919; border: 1px solid #555; border-radius: 9px; }"
+            "QPushButton:hover, QPushButton:focus { background: #333; border-color: #aaa; }"
+            "QPushButton:checked { border-color: #5fd18a; }"
+            "QPushButton#quickMute:checked { border-color: #f2ad55; }"
+        )
+        for label, button, unchecked, checked in (
+            ("Mute microphone", self._window._header_mic, "mic", "mic_off"),
+            ("Camera", self._window._header_camera, "camera_off", "camera"),
+            ("Screen sharing", self._window._header_screen, "screen_off", "screen"),
+            ("Open Sierra dashboard", None, "dashboard", "dashboard"),
+        ):
+            control = QPushButton(row)
+            control.setFixedSize(38, 38)
+            control.setIconSize(QSize(22, 22))
+            control.setAccessibleName(label)
+            control.setToolTip(button.toolTip() if button is not None else label)
+            control.setCursor(Qt.CursorShape.PointingHandCursor)
+            control.setIcon(_dash_icon(unchecked))
+            if button is None:
+                control.clicked.connect(menu.close)
+                control.clicked.connect(self._open_controls)
+            else:
+                if button is self._window._header_mic:
+                    control.setObjectName("quickMute")
+                off_icon, on_icon = _dash_icon(unchecked), _dash_icon(checked)
+                control.setCheckable(True)
+                control.toggled.connect(
+                    lambda active, item=control, off=off_icon, on=on_icon: item.setIcon(on if active else off)
+                )
+                control.setChecked(button.isChecked())
+                control.setEnabled(button.isEnabled())
+                button.toggled.connect(control.setChecked)
+                control.clicked.connect(button.click)
+                control.clicked.connect(menu.close)
+            layout.addWidget(control)
+
+        action = QWidgetAction(menu)
+        action.setDefaultWidget(row)
+        menu.addAction(action)
+        size = menu.sizeHint()
+        anchor = self.mapToGlobal(QPoint(self.width() - size.width(), -size.height() - 6))
+        menu.exec(anchor)
+        menu.deleteLater()
 
     def _open_controls(self):
         self._window.showNormal()
@@ -2969,39 +2975,34 @@ class MiniAssistantIcon(QWidget):
         self._window.activateWindow()
         QTimer.singleShot(0, lambda: self._window._toggle_drawer(True))
 
-    def _show_menu(self, pos):
-        menu = QMenu(self)
+    def _new_menu(self):
+        menu = _FloatingControlsMenu(self)
         _set_plain_style(menu,
             f"QMenu {{ background: {C.PANEL}; color: {C.TEXT}; "
             f"border: 1px solid {C.BORDER_B}; padding: 5px; }}"
             f"QMenu::item {{ padding: 7px 20px; }}"
             f"QMenu::item:selected {{ background: {C.PRI_GHO}; color: {C.PRI}; }}"
         )
-        controls = QAction("Open SIERRA controls", self)
-        controls.triggered.connect(lambda _checked=False: self._open_controls())
-        menu.addAction(controls)
+        return menu
 
-        settings = QAction("Settings", self)
-        settings.triggered.connect(lambda _checked=False: self._open_settings())
-        menu.addAction(settings)
+    def _show_menu(self, pos):
+        menu = self._new_menu()
+        menu.addAction("Open SIERRA controls", self._open_controls)
+        menu.addAction("Settings", self._open_settings)
 
         wake_state = self._window.wake_get_state() if self._window.wake_get_state else {}
-        wake_action = QAction(
-            "Sleep SIERRA" if wake_state.get("awake", True) else "Wake SIERRA", self
+        menu.addAction(
+            "Sleep SIERRA" if wake_state.get("awake", True) else "Wake SIERRA",
+            self._window._tap_wake_manual,
         )
-        wake_action.triggered.connect(lambda _checked=False: self._window._tap_wake_manual())
-        menu.addAction(wake_action)
 
         if self._window.isVisible():
-            hide_action = QAction("Hide large window", self)
-            hide_action.triggered.connect(lambda _checked=False: self._window.hide())
-            menu.addAction(hide_action)
+            menu.addAction("Hide large window", self._window.hide)
 
         menu.addSeparator()
-        quit_action = QAction("Exit SIERRA", self)
-        quit_action.triggered.connect(lambda _checked=False: QApplication.quit())
-        menu.addAction(quit_action)
+        menu.addAction("Exit SIERRA", QApplication.quit)
         menu.exec(pos)
+        menu.deleteLater()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.RightButton:
@@ -3028,10 +3029,11 @@ class MiniAssistantIcon(QWidget):
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            if not self._dragged:
-                self._toggle_controls()
+            clicked = self._press_pos is not None and not self._dragged
             self._drag_offset = None
             self._press_pos = None
+            if clicked:
+                self._show_quick_controls()
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -3044,10 +3046,7 @@ class MainWindow(QMainWindow):
     _state_sig      = pyqtSignal(str)
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
-    _camera_sig     = pyqtSignal(bytes)      # show camera frame preview (small overlay)
-    _cam_stream_sig = pyqtSignal(bool)       # True=start live stream, False=stop
-    _cam_frame_sig  = pyqtSignal(bytes)      # live camera frame → HUD area
-    _cam_clear_sig  = pyqtSignal()           # clear all rendered camera pixels
+    _cam_upload_sig = pyqtSignal(bool)
     _clipboard_sig  = pyqtSignal(str)        # clipboard text changed (thread-safe)
     _confirm_sig    = pyqtSignal(str, str, object)   # (title, detail) — irreversible-action gate
     _confirm_hide_sig = pyqtSignal()
@@ -3086,12 +3085,12 @@ class MainWindow(QMainWindow):
         self.on_text_command   = None
         self.on_voice_change   = None   # callable: () -> None — rebuild session with new voice
         self.on_camera_toggle  = None   # callable: (enabled: bool) -> None
+        self.on_screen_toggle = None
         self.on_google_integrations_change = None
         self.on_whatsapp_integrations = None
         self.on_x_integrations = None
         self.on_audio_device_change = None  # callable: () -> None — reopen audio streams
         self._confirm_overlay  = None   # live ConfirmBanner, if one is on screen
-        self._last_camera_ui_frame = 0.0
         self.get_plugins       = None   # callable: () -> list[dict], set by SierraLive
         self.get_plugin_settings = None # callable: () -> list[dict] settings schemas, set by SierraLive
         self.on_wake_toggle    = None   # callable: (enable: bool) -> str, set by SierraLive
@@ -3129,44 +3128,27 @@ class MainWindow(QMainWindow):
         self._content_panel = self._build_content_panel()
         self._quiz_panel = self._build_quiz_panel()
 
-        # Live camera container — replaces HUD when camera stream is active
-        _cam_cont = QWidget()
-        _set_plain_style(_cam_cont, "background: #000308;")
-        _cam_v = QVBoxLayout(_cam_cont)
-        _cam_v.setContentsMargins(0, 0, 0, 0)
-        _cam_v.setSpacing(0)
-        _cam_hdr = QHBoxLayout()
-        _cam_hdr.setContentsMargins(8, 5, 8, 5)
-        _cam_title = QLabel("◈  CAMERA FEED")
-        _cam_title.setFont(_ui_font(8, QFont.Weight.Bold))
-        _set_plain_style(_cam_title, f"color: {C.PRI}; background: transparent;")
-        _cam_hdr.addWidget(_cam_title)
-        _cam_hdr.addStretch()
-        _cam_x = QPushButton("✕  CLOSE")
-        _cam_x.setFont(_ui_font(8, QFont.Weight.Bold))
-        _cam_x.setCursor(Qt.CursorShape.PointingHandCursor)
-        _set_plain_style(_cam_x, f"""
-            QPushButton {{
-                color: {C.TEXT_DIM}; background: transparent;
-                border: none; padding: 2px 6px;
-            }}
-            QPushButton:hover {{ color: {C.PRI}; }}
-        """)
-        _cam_x.clicked.connect(self.stop_camera_stream)
-        _cam_hdr.addWidget(_cam_x)
-        _cam_v.addLayout(_cam_hdr)
-        self._cam_live_lbl = QLabel()
-        self._cam_live_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        _set_plain_style(self._cam_live_lbl, "background: transparent;")
-        self._cam_live_lbl.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        preview = _dash_card("CameraPreview")
+        preview_layout = QVBoxLayout(preview)
+        preview_header = QHBoxLayout()
+        preview_header.addWidget(_dash_label("◈  CAMERA FEED", 11))
+        preview_header.addStretch()
+        self._camera_analyze_btn = _dash_button(
+            "Analyze with Gemini", self._request_camera_analysis, 28,
+            "Send one full camera frame to Gemini for analysis",
         )
-        _cam_v.addWidget(self._cam_live_lbl, stretch=1)
-
-        # Stack: 0 = animated HUD, 1 = live camera
-        self._hud_cam_stack = QStackedWidget()
-        self._hud_cam_stack.addWidget(self.hud)
-        self._hud_cam_stack.addWidget(_cam_cont)
+        self._camera_analyze_btn.setEnabled(False)
+        preview_header.addWidget(self._camera_analyze_btn)
+        preview_header.addWidget(_dash_button("×  Close", self.stop_camera_stream, 28))
+        preview_layout.addLayout(preview_header)
+        self._camera_image = _dash_label("Waiting for camera frames…", 11, "#bdbdbd")
+        self._camera_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._camera_image.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        preview_layout.addWidget(self._camera_image, 1)
+        self._camera_stack = QStackedWidget()
+        self._camera_stack.addWidget(self.hud)
+        self._camera_stack.addWidget(preview)
+        self._preview_sample = None
 
         self._center_split = QSplitter(Qt.Orientation.Vertical)
         self._center_split.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
@@ -3179,7 +3161,7 @@ class MainWindow(QMainWindow):
                 background: {C.PRI_DIM};
             }}
         """)
-        self._center_split.addWidget(self._hud_cam_stack)
+        self._center_split.addWidget(self._camera_stack)
         self._center_split.addWidget(self._content_panel)
         self._center_split.addWidget(self._quiz_panel)
         self._center_split.setStretchFactor(0, 3)
@@ -3217,21 +3199,16 @@ class MainWindow(QMainWindow):
         self._content_sig.connect(self._show_content)
         self._screen_privacy_clear_sig.connect(self._clear_private_screen_content)
         self._reconfig_sig.connect(self._show_setup)
-        self._camera_sig.connect(self._show_camera_frame)
         self._confirm_sig.connect(self._show_confirm_banner)
         self._confirm_hide_sig.connect(self._hide_confirm_banner)
-        self._cam_stream_sig.connect(self._on_cam_stream)
-        self._cam_clear_sig.connect(self._clear_camera_visuals)
-        self._cam_frame_sig.connect(self._on_cam_frame)
+        self._cam_upload_sig.connect(self._camera_upload_status)
         self._clipboard_sig.connect(self._show_clipboard_panel)
         self._wake_dl_sig.connect(self._on_wake_install_done)
         self._quiz_sig.connect(self._show_quiz)
         self._quiz_hide_sig.connect(self._hide_quiz)
         self._review_sig.connect(self._show_review)
-        self._cam_stop = threading.Event()
-
-        # Camera preview overlay (child of central widget, positioned in resizeEvent)
-        self._cam_preview = _CameraPreview(self.centralWidget())
+        self._cam_status_timer = QTimer(self)
+        self._cam_status_timer.timeout.connect(self._sync_camera_status)
 
         # Clipboard panel (child of central widget, bottom-center)
         self._clipboard_panel = ClipboardPanel(self.centralWidget())
@@ -3260,89 +3237,63 @@ class MainWindow(QMainWindow):
         sc_full = QShortcut(QKeySequence("F11"), self)
         sc_full.activated.connect(self._toggle_fullscreen)
 
-    def _show_camera_frame(self, img_bytes: bytes):
-        """Slot — display camera preview overlay (main thread)."""
-        from core.camera_service import camera_service
-        if not camera_service.active:
-            return
-        self._cam_preview.show_frame(img_bytes)
-        self._position_camera_preview()
-
-    def _position_camera_preview(self):
-        cw = self.centralWidget()
-        pw = _CameraPreview._W
-        ph = self._cam_preview.height() or _CameraPreview._H
-        self._cam_preview.setGeometry(
-            max(_LEFT_W + 24, cw.width() - self._right_panel.width() - pw - 23),
-            cw.height() - ph - 28,
-            pw, ph,
-        )
-
-    # --- Live camera stream in HUD area ------------------------------------
-    def _on_cam_stream(self, start: bool) -> None:
-        if start:
-            self._hud_cam_stack.setCurrentIndex(1)
-        else:
-            self._hud_cam_stack.setCurrentIndex(0)
-            self._cam_live_lbl.clear()
-
-    def _clear_camera_visuals(self) -> None:
-        self._cam_live_lbl.clear()
-        self._cam_preview.clear_frame()
-        self._hud_cam_stack.setCurrentIndex(0)
-
-    def _on_cam_frame(self, data: bytes) -> None:
-        from core.camera_service import camera_service
-        if not camera_service.active:
-            return
-        px = QPixmap()
-        px.loadFromData(data)
-        if not px.isNull():
-            w, h = self._cam_live_lbl.width(), self._cam_live_lbl.height()
-            if w > 1 and h > 1:
-                self._cam_live_lbl.setPixmap(
-                    px.scaled(w, h,
-                              Qt.AspectRatioMode.KeepAspectRatio,
-                              Qt.TransformationMode.SmoothTransformation)
-                )
-
-    def start_camera_stream(self) -> None:
-        from core.camera_service import camera_service
-        self._last_camera_ui_frame = 0.0
-        camera_service.set_callback(self._forward_camera_frame)
-        camera_service.start()
-        self._cam_stop.clear()
-        self._cam_stream_sig.emit(True)
-        self._update_camera_button(True)
-
-    def _forward_camera_frame(self, data: bytes) -> None:
-        """Forward preview frames at a UI-safe rate; capture stays continuous."""
-        now = time.monotonic()
-        if now - self._last_camera_ui_frame < 0.10:  # max 10 preview FPS
-            return
-        self._last_camera_ui_frame = now
-        self._cam_frame_sig.emit(data)
-
-    def _cam_loop(self) -> None:
-        try:
-            from core.camera_service import camera_service
-            while not self._cam_stop.wait(0.1) and camera_service.active:
-                pass
-        except Exception as e:
-            print(f"[Camera] Stream error: {e}")
-        finally:
-            self._cam_stream_sig.emit(False)
-
     def stop_camera_stream(self) -> None:
-        self._cam_stop.set()
         from core.camera_service import camera_service
-        camera_service.set_callback(None)
-        camera_service.stop()
-        # _cam_loop is intentionally no longer the capture owner, so emit the
-        # UI shutdown signal directly and clear every rendered/pending frame.
-        self._cam_stream_sig.emit(False)
-        self._cam_clear_sig.emit()
-        self._update_camera_button(False)
+
+        def on_revoked():
+            self._cam_status_timer.stop()
+            self._camera_stack.setCurrentIndex(0)
+            self._camera_image.clear()
+            self._camera_analyze_btn.setEnabled(False)
+            self._preview_sample = None
+            self._update_camera_button(False)
+            if self.on_camera_toggle:
+                self.on_camera_toggle(False)
+
+        camera_service.stop(on_revoked)
+
+    def _sync_camera_status(self):
+        from core.camera_service import camera_service
+
+        if not camera_service.active:
+            self.stop_camera_stream()
+            if camera_service.error:
+                self._log.append_log(f"SYS: {camera_service.error}")
+                self._header_camera.setToolTip(camera_service.error)
+            return
+        sample = camera_service.preview()
+        self._camera_analyze_btn.setEnabled(sample is not None)
+        if sample is None:
+            self._preview_sample = None
+            self._camera_image.setText("Waiting for a fresh camera frame…")
+            return
+        stamp, frame = sample
+        size = self._camera_image.size()
+        if self._preview_sample == (stamp, size) or not self.isVisible() or self.isMinimized():
+            return
+        self._preview_sample = (stamp, size)
+        height, width = frame.shape[:2]
+        image = QImage(frame.data, width, height, frame.strides[0], QImage.Format.Format_BGR888)
+        self._camera_image.setPixmap(QPixmap.fromImage(image).scaled(
+            size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation,
+        ))
+
+    def _request_camera_analysis(self):
+        if self.on_text_command:
+            threading.Thread(
+                target=self.on_text_command, args=("/camera analyze",),
+                kwargs={"manual": True}, daemon=True,
+            ).start()
+
+    def _camera_upload_status(self, sending):
+        from core.camera_service import camera_service
+
+        self._update_camera_button(camera_service.active)
+        if sending and camera_service.active:
+            self._header_camera.setStyleSheet(
+                _DASH_BUTTON + " QPushButton:checked { border-color: #f2ad55; }"
+            )
+            self._header_camera.setToolTip("Sending one full camera frame to Gemini")
 
     def _update_camera_button(self, enabled: bool) -> None:
         button = getattr(self, "_header_camera", None)
@@ -3352,14 +3303,43 @@ class MainWindow(QMainWindow):
         button.setIcon(_dash_icon("camera" if enabled else "camera_off"))
         button.setStyleSheet((_DASH_BUTTON + " QPushButton:checked { border-color: #5fd18a; color: #5fd18a; }")
                              if enabled else _DASH_BUTTON)
-        button.setToolTip("Camera on — click to disable" if enabled else "Camera off — click to enable")
+        button.setToolTip("Camera on — visual analysis requests can send one frame to Gemini"
+                          if enabled else "Camera off — click to enable")
 
     def _toggle_camera(self) -> None:
-        # QToolButton/QPushButton updates its check state before clicked() is
-        # delivered, so the checked value is the requested next state.
-        enabled = bool(getattr(self, "_header_camera", None) and self._header_camera.isChecked())
-        if self.on_camera_toggle:
-            self.on_camera_toggle(enabled)
+        if not self._header_camera.isChecked():
+            self.stop_camera_stream()
+            return
+        from core.camera_service import camera_service
+
+        try:
+            camera_service.enable_from_toggle()
+        except Exception as exc:
+            self._log.append_log(f"SYS: Camera unavailable — {exc}")
+        self._update_camera_button(camera_service.active)
+        if camera_service.active:
+            self._camera_image.setText("Waiting for camera frames…")
+            self._camera_stack.setCurrentIndex(1)
+            self._cam_status_timer.start(67)
+
+    def _toggle_screen_sharing(self):
+        from core.screen_privacy import access
+
+        enabled = self._header_screen.isChecked()
+        access.set_from_dashboard(enabled)
+        self._header_screen.setIcon(_dash_icon("screen" if enabled else "screen_off"))
+        self._header_screen.setToolTip(
+            "Screen sharing ON · visible desktop content may go to Gemini while awake"
+            if enabled else "Screen sharing OFF · click to enable"
+        )
+        style = _DASH_BUTTON.replace("10px", "19px").replace("0 8px", "0")
+        if enabled:
+            style += " QPushButton:checked { border-color: #5fd18a; }"
+        self._header_screen.setStyleSheet(style)
+        self._log.append_log("SYS: Screen sharing enabled. Visible desktop content may be sent to Gemini."
+                             if enabled else "SYS: Screen sharing disabled.")
+        if self.on_screen_toggle:
+            self.on_screen_toggle(enabled)
 
     # ------------------------------------------------------------------
     # Icon generation — arc-reactor style, rendered with Pillow
@@ -3718,9 +3698,9 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if not hasattr(self, "_cam_preview"):
+        if not hasattr(self, "_clipboard_panel"):
             return
-        right_width = min(_RIGHT_W, max(342, round(self.width() * .36)))
+        right_width = min(_RIGHT_W, max(390, round(self.width() * .36)))
         self._dashboard_toolbar.setFixedWidth(right_width)
         self._resize_right_panel()
         cw = self.centralWidget()
@@ -3833,13 +3813,14 @@ class MainWindow(QMainWindow):
         toolbar.setFixedWidth(_RIGHT_W)
         tools = QHBoxLayout(toolbar)
         tools.setContentsMargins(0, 0, 0, 0)
-        tools.setSpacing(9)
+        tools.setSpacing(6)
         tools.addStretch()
         for icon, action, tip in (
             ("alerts", self._open_alert_settings, "Alert settings"),
             ("fullscreen", self._toggle_fullscreen, "Toggle fullscreen"),
             ("audio", self._toggle_mute, "Toggle microphone"),
             ("camera_off", self._toggle_camera, "Camera off — click to enable"),
+            ("screen_off", self._toggle_screen_sharing, "Screen sharing OFF · click to enable"),
         ):
             button = _dash_button("", action, 38, tip)
             button.setFixedWidth(38)
@@ -3852,6 +3833,9 @@ class MainWindow(QMainWindow):
                 button.setCheckable(True)
             if icon == "camera_off":
                 self._header_camera = button
+                button.setCheckable(True)
+            if icon == "screen_off":
+                self._header_screen = button
                 button.setCheckable(True)
 
         clock = _dash_card("Clock", "#444444")
@@ -3964,7 +3948,6 @@ class MainWindow(QMainWindow):
     def _resize_right_panel(self):
         width = self._dashboard_toolbar.width() if self._right_section_open else _SECTION_BUTTON_W
         self._right_panel.setFixedWidth(width)
-        self._position_camera_preview()
 
     def _build_right_panel(self) -> QWidget:
         panel = QWidget()
@@ -5087,7 +5070,6 @@ class MainWindow(QMainWindow):
         voice_changed = False
         style_changed = False
         prefs_changed = False
-        camera_changed = False
         if voice:
             from memory.config_manager import get_voice, save_voice
             if voice != get_voice():
@@ -5104,9 +5086,6 @@ class MainWindow(QMainWindow):
         old_cog = get_cognitive_preferences()
         new_cog = old_cog
         cog_changed = False
-        from memory.config_manager import get_camera_preferences, save_camera_preferences
-        old_camera = get_camera_preferences()
-        new_camera = old_camera
         ov = getattr(self, "_customize_ov", None)
         if ov is not None and hasattr(ov, "voice_preferences"):
             new_prefs = ov.voice_preferences()
@@ -5114,9 +5093,6 @@ class MainWindow(QMainWindow):
         if ov is not None and hasattr(ov, "cognitive_preferences"):
             new_cog = ov.cognitive_preferences()
             cog_changed = new_cog != old_cog
-        if ov is not None and hasattr(ov, "camera_preferences"):
-            new_camera = ov.camera_preferences()
-            camera_changed = new_camera != old_camera
 
         try:
             data = _read_full_config()
@@ -5129,8 +5105,6 @@ class MainWindow(QMainWindow):
                 save_voice_preferences(new_prefs)
             if cog_changed:
                 save_cognitive_preferences(new_cog)
-            if camera_changed:
-                save_camera_preferences(new_camera)
             self._log.append_log(f"SYS: Identity updated — {display}")
             if voice_changed:
                 self._log.append_log(f"SYS: Voice set — {voice}")
@@ -5970,7 +5944,7 @@ class MainWindow(QMainWindow):
         self._input.clear()
         self._log.append_log(f"You: {txt}")
         if self.on_text_command:
-            threading.Thread(target=self.on_text_command, args=(txt,), daemon=True).start()
+            threading.Thread(target=self.on_text_command, args=(txt,), kwargs={"manual": True}, daemon=True).start()
 
     def _apply_state(self, state: str):
         self.hud.set_state(state)
@@ -6069,6 +6043,15 @@ class _RootShim:
 class SierraUI:
     def __init__(self, face_path: str, size=None):
         self._app = QApplication.instance() or QApplication(sys.argv)
+        if sys.platform == "darwin" and self._app.platformName() == "cocoa":
+            try:
+                from AppKit import NSApp, NSApplicationActivationPolicyAccessory
+            except ImportError:
+                pass
+            else:
+                # A regular Dock app's panels stay out of other apps' full-screen
+                # Spaces. Accessory mode lets Sierra keep its controls there.
+                NSApp.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
         self._app.setApplicationName("Sierra")
         self._app.setApplicationDisplayName("Sierra")
         self._app.setWindowIcon(QIcon(str(BASE_DIR / "config" / "sierra.ico")))
@@ -6109,6 +6092,7 @@ class SierraUI:
         )
         self._app.setQuitOnLastWindowClosed(False)
         self._win = MainWindow(face_path)
+        self._app.aboutToQuit.connect(self._win.stop_camera_stream)
         self._win._quit_sig.connect(self._app.quit, Qt.ConnectionType.QueuedConnection)
         self._mini_icon = MiniAssistantIcon(self._win)
         self._win._mini_icon = self._mini_icon
@@ -6141,8 +6125,8 @@ class SierraUI:
 
         # A configured desktop assistant starts unobtrusively: keep its
         # floating/tray presence available, but do not put the dashboard in
-        # front of the user's work.  The tray icon or floating icon opens it
-        # on demand.  A fresh installation still shows setup, because it needs
+        # front of the user's work. The tray and quick controls can open it
+        # on demand. A fresh installation still shows setup, because it needs
         # the API key before it can work in the background.
         if self._win._ready:
             self._win.hide()
@@ -6223,6 +6207,14 @@ class SierraUI:
     @on_camera_toggle.setter
     def on_camera_toggle(self, cb):
         self._win.on_camera_toggle = cb
+
+    @property
+    def on_screen_toggle(self):
+        return self._win.on_screen_toggle
+
+    @on_screen_toggle.setter
+    def on_screen_toggle(self, callback):
+        self._win.on_screen_toggle = callback
 
     def set_x_integrations_callback(self, callback):
         self._win.on_x_integrations = callback
@@ -6385,17 +6377,8 @@ class SierraUI:
         self._win._ready = False
         self._win._reconfig_sig.emit()
 
-    def show_camera_frame(self, img_bytes: bytes):
-        """Thread-safe: show a webcam frame in the small overlay (screen captures)."""
-        self._win._camera_sig.emit(img_bytes)
-
-    def start_camera_stream(self) -> None:
-        """Thread-safe: start live camera feed in the full HUD area."""
-        self._win.start_camera_stream()
-
-    def stop_camera_stream(self) -> None:
-        """Thread-safe: stop the live camera feed."""
-        self._win.stop_camera_stream()
+    def camera_upload_status(self, sending: bool) -> None:
+        self._win._cam_upload_sig.emit(sending)
 
     @property
     def assistant_name(self) -> str:

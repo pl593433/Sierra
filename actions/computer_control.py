@@ -484,11 +484,14 @@ def _capture_pointer_screen():
         width, height = int(bounds.size.width), int(bounds.size.height)
         if width <= 0 or height <= 0:
             raise RuntimeError("No active Mac display was detected.")
-        image = ImageGrab.grab(bbox=(left, top, left + width, top + height))
+        from actions.screen_processor import desktop_grab
+        image = desktop_grab(lambda: ImageGrab.grab(bbox=(left, top, left + width, top + height)),
+                             (left, top, width, height))
         return image, (left, top, width, height)
 
     width, height = pyautogui.size()
-    return pyautogui.screenshot(), (0, 0, width, height)
+    from actions.screen_processor import desktop_grab
+    return desktop_grab(pyautogui.screenshot), (0, 0, width, height)
 
 
 def _image_to_pointer(x: int, y: int, image_size, bounds) -> tuple[int, int] | None:
