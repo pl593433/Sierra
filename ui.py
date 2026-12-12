@@ -1493,6 +1493,7 @@ class IntegrationsOverlay(_HudOverlay):
 class IntegrationTokenOverlay(_HudOverlay):
     _OW = 420
     _finished = pyqtSignal(str)
+    connection_changed = pyqtSignal()
     _parents_loaded = pyqtSignal(object)
 
     def __init__(self, name, account, open_integrations, parent=None):
@@ -1566,16 +1567,17 @@ class IntegrationTokenOverlay(_HudOverlay):
         self._create_button.setEnabled(enabled)
 
     def _load_status(self):
-        from core.integration_tokens import get_token
+        from core.integration_tokens import token_status
 
         try:
-            saved = bool(get_token(self._account))
+            saved, verified = token_status(self._account)
         except Exception:
             self._status.setText("Could not read the system credential vault.")
             return
         self._set_token_actions_enabled(saved)
         self._has_token = saved
-        self._status.setText("Token saved on this device." if saved else "No token saved.")
+        self._status.setText("Connection verified." if verified else
+                             "Token saved on this device." if saved else "No token saved.")
 
     def _save(self):
         from core.integration_tokens import save_token
@@ -1591,6 +1593,7 @@ class IntegrationTokenOverlay(_HudOverlay):
             return
         self._token.clear()
         self._has_token = True
+        self.connection_changed.emit()
         self._check_connection()
 
     def _remove(self):
@@ -1605,29 +1608,48 @@ class IntegrationTokenOverlay(_HudOverlay):
         self._has_token = False
         self._set_token_actions_enabled(False)
         self._status.setText("Token removed.")
+        self.connection_changed.emit()
 
     def _check_connection(self):
+        from core.integration_tokens import get_token, record_verification
         from core.productivity_integrations import check_connection
 
         account = self._account
 
-        def check():
+        def probe():
             if self._is_text_provider:
-                return self._text_provider().check_connection()[1]
+                return self._text_provider().check_connection()
             if account == "openrouteservice":
                 from actions.openrouteservice import check_connection as check_route
 
-                return check_route()[1]
+                return check_route()
             if account == "nasa":
                 from actions.nasa import check_connection as check_nasa
 
-                return check_nasa()[1]
+                return check_nasa()
             if self._uses_api_key:
-                return self._market_provider().check_connection()[1]
-            ok, message = check_connection(account)
-            return message if ok else f"Token saved. {message}"
+                return self._market_provider().check_connection()
+            return check_connection(account)
 
-        self._run_operation("Checking connection…", check)
+        def check():
+            try:
+                token = get_token(account)
+            except Exception:
+                return "Could not read the system credential vault."
+            if not token:
+                return "Save a key before checking the connection."
+            try:
+                verified, message = probe()
+            except Exception:
+                verified, message = False, "Could not verify the connection."
+            try:
+                if not record_verification(account, token, bool(verified)):
+                    return "The saved key changed. Check the connection again."
+            except Exception:
+                return "Could not save the verification result to the system credential vault."
+            return message if verified else f"Token saved. {message}"
+
+        self._run_operation("Checking connection…", check, connection_check=True)
 
     def _nasa_objects(self):
         from actions.nasa import lookup
@@ -1827,13 +1849,15 @@ class IntegrationTokenOverlay(_HudOverlay):
             self._search_button.setEnabled(False)
         self._status.setText(status)
 
-    def _run_operation(self, status, action):
+    def _run_operation(self, status, action, *, connection_check=False):
         self._set_operation_busy(status)
 
         def worker():
             message = action()
             try:
                 self._finished.emit(message)
+                if connection_check:
+                    self.connection_changed.emit()
             except RuntimeError:
                 pass  # The user navigated away from this panel.
 
@@ -1904,6 +1928,7 @@ class XIntegrationsOverlay(_HudOverlay):
 class WhatsAppIntegrationsOverlay(_HudOverlay):
     _OW = 450
     _done = pyqtSignal(object)
+    connection_changed = pyqtSignal(object)
 
     def __init__(self, run, parent=None):
         super().__init__(parent)
@@ -1963,6 +1988,7 @@ class WhatsAppIntegrationsOverlay(_HudOverlay):
         lines = [result.get("message", "")]
         app = result.get("application", {})
         if app:
+            self.connection_changed.emit(app)
             lines += [f"Installed: {app.get('installed')} · Version: {app.get('version') or 'unknown'}",
                       f"Running: {app.get('running')} · Accessible windows: {app.get('windows')}",
                       f"Account: {app.get('account')} · Accessibility: {app.get('accessibility')}"]
@@ -1984,6 +2010,7 @@ class GoogleIntegrationsOverlay(_HudOverlay):
     _OW = 630
     _finished = pyqtSignal(str, object)
     changed = pyqtSignal()
+    status_changed = pyqtSignal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -2021,6 +2048,7 @@ class GoogleIntegrationsOverlay(_HudOverlay):
         scroll = QScrollArea()
         scroll.setMinimumHeight(170)
         scroll.setWidgetResizable(True)
+        self._service_scroll = scroll
         scroll.setStyleSheet(_SETTINGS_SCROLL)
         rows = QWidget()
         body = QGridLayout(rows)
@@ -2087,7 +2115,16 @@ class GoogleIntegrationsOverlay(_HudOverlay):
 
         threading.Thread(target=worker, daemon=True, name="SierraGoogleSettings").start()
 
+    def focus_service(self, key):
+        row = self._rows.get(key)
+        if row:
+            picker, _ = row
+            self._service_scroll.ensureWidgetVisible(picker, 12, 24)
+            picker.setFocus(Qt.FocusReason.OtherFocusReason)
+
     def _show_state(self, message, state):
+        self.status_changed.emit({key: value for key, value in state.items()
+                                  if key in {"subject", "granted", "checks"}})
         for button in self._buttons:
             button.setEnabled(True)
         for picker, _ in self._rows.values():
@@ -3119,7 +3156,10 @@ class MainWindow(QMainWindow):
         workspace.setSpacing(8)
         columns.addLayout(workspace, 1)
         workspace.addWidget(self._build_header())
-        body = QHBoxLayout()
+        self._workspace_pages = QStackedWidget()
+        self._dashboard_page = QWidget()
+        body = QHBoxLayout(self._dashboard_page)
+        body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(10)
 
         # Center column: HUD + resizable content panel via QSplitter
@@ -3172,7 +3212,15 @@ class MainWindow(QMainWindow):
         self._right_panel = self._build_right_panel()
         body.addWidget(self._right_panel, stretch=0)
 
-        workspace.addLayout(body, 1)
+        from ui_connections import ConnectionsWorkspace
+
+        self._connections_workspace = ConnectionsWorkspace(
+            _OS == "Darwin", self._open_connection_entry, self._open_integration_tools,
+        )
+        self._workspace_pages.addWidget(self._dashboard_page)
+        self._workspace_pages.addWidget(self._connections_workspace)
+        self._connections_workspace.view_changed.connect(self._select_workspace_button)
+        workspace.addWidget(self._workspace_pages, 1)
         root.addWidget(shell, 1)
         root.addWidget(self._build_footer())
 
@@ -3892,11 +3940,37 @@ class MainWindow(QMainWindow):
         profile.addLayout(identity, 1)
         layout.addLayout(profile)
         layout.addSpacing(4)
+        navigation = QGridLayout()
+        navigation.setSpacing(4)
+        self._workspace_buttons = {}
+        for index, name in enumerate(("Dashboard", "Network", "Connections")):
+            button = _dash_button(name, lambda checked=False, view=name: self._show_workspace(view), 29)
+            button.setFont(QFont("Courier New", 10))
+            button.setCheckable(True)
+            button.setChecked(name == "Dashboard")
+            navigation.addWidget(button, index // 2, index % 2, 1, 2 if index == 2 else 1)
+            self._workspace_buttons[name] = button
+        layout.addLayout(navigation)
+
+        monitor = QScrollArea()
+        monitor.setFrameShape(QFrame.Shape.NoFrame)
+        monitor.setWidgetResizable(True)
+        monitor.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        monitor.setStyleSheet("""
+            QScrollArea { border: 0; }
+            QScrollBar:vertical { background: #151515; width: 5px; border: 0; }
+            QScrollBar::handle:vertical { background: #686868; border-radius: 2px; min-height: 16px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+        """)
+        monitor_contents = QWidget()
+        monitor_layout = QVBoxLayout(monitor_contents)
+        monitor_layout.setContentsMargins(0, 0, 0, 0)
+        monitor_layout.setSpacing(7)
         divider = QFrame()
         divider.setFixedHeight(1)
         divider.setStyleSheet("background: #444444;")
-        layout.addWidget(divider)
-        layout.addWidget(_dash_label("SYSTEM MONITOR", 11, "#d3d3d3"))
+        monitor_layout.addWidget(divider)
+        monitor_layout.addWidget(_dash_label("SYSTEM MONITOR", 11, "#d3d3d3"))
 
         self._bar_cpu = MetricBar("CPU", "⊕")
         self._bar_mem = MetricBar("Memory", "▤")
@@ -3904,7 +3978,7 @@ class MainWindow(QMainWindow):
         self._bar_gpu = MetricBar("GPU", "▣")
         self._bar_tmp = MetricBar("Temp", "♨")
         for bar in (self._bar_cpu, self._bar_mem, self._bar_net, self._bar_gpu, self._bar_tmp):
-            layout.addWidget(bar)
+            monitor_layout.addWidget(bar)
 
         info = _dash_card("SystemDetails")
         info_layout = QVBoxLayout(info)
@@ -3921,12 +3995,12 @@ class MainWindow(QMainWindow):
             row.addStretch()
             row.addWidget(value)
             info_layout.addLayout(row)
-        layout.addWidget(info)
-        layout.addStretch()
+        monitor_layout.addWidget(info)
+        monitor_layout.addStretch()
 
-        integrations = _dash_button("Integrations", self._open_integrations, 34)
-        integrations.setStyleSheet(_DASH_BUTTON + "QPushButton { text-align: left; border-color: transparent; }")
-        layout.addWidget(integrations)
+        monitor.setWidget(monitor_contents)
+        layout.addWidget(monitor, 1)
+
         self._drawer_btn = _dash_button("⚙  Settings", self._toggle_drawer, 34)
         self._drawer_btn.setStyleSheet(_DASH_BUTTON + "QPushButton { text-align: left; border-color: transparent; }")
         self._drawer_btn.setCheckable(True)
@@ -5226,7 +5300,52 @@ class MainWindow(QMainWindow):
         ov = PluginManagerOverlay(plugins, parent=self.centralWidget())
         self._show_settings_overlay(ov)
 
+    def _select_workspace_button(self, view):
+        for name, button in self._workspace_buttons.items():
+            button.setChecked(name == view)
+
+    def _show_workspace(self, view):
+        if self._settings_overlay is not None:
+            self._settings_overlay.hide()
+        self._select_workspace_button(view)
+        if view == "Dashboard":
+            self._workspace_pages.setCurrentWidget(self._dashboard_page)
+        else:
+            self._workspace_pages.setCurrentWidget(self._connections_workspace)
+            self._connections_workspace.show_view(view)
+            self._connections_workspace.refresh()
+
     def _open_integrations(self):
+        self._show_workspace("Connections")
+
+    def _open_connection_entry(self, entry):
+        kind, _, key = entry.key.partition(":")
+        if kind == "google":
+            self._open_google_integrations(key)
+        elif kind == "token":
+            self._open_integration_token(entry.title, key)
+        elif kind == "whatsapp":
+            self._open_whatsapp_integrations()
+        elif kind == "x":
+            self._open_x_integrations()
+        elif kind == "web":
+            from actions.open_app import open_app
+
+            message = open_app({"app_name": key, "web": True})
+            self._log.append_log(message)
+            self._connections_workspace.show_feedback(message)
+        elif kind == "fyers":
+            self._connections_workspace.refresh()
+            QMessageBox.information(self, "Connect FYERS",
+                                    "Open Connect_FYERS.command from the SIERRA project folder to sign in. "
+                                    "The Connections page checks your saved session with a read-only quote.")
+        elif kind == "telegram":
+            QMessageBox.information(self, "Pair Telegram",
+                                    "Open Connect_Telegram.command from the SIERRA project folder "
+                                    "and follow the prompts to pair a private chat.")
+
+    def _open_integration_tools(self):
+        self._show_workspace("Dashboard")
         overlay = IntegrationsOverlay(
             self._open_google_integrations, self._open_whatsapp_integrations,
             self._open_x_integrations, self._open_integration_token, self._open_reference, self.centralWidget(),
@@ -5864,9 +5983,9 @@ class MainWindow(QMainWindow):
         threading.Thread(target=worker, daemon=True, name="EdgarLookup").start()
 
     def _open_integration_token(self, name, account):
-        self._show_settings_overlay(
-            IntegrationTokenOverlay(name, account, self._open_integrations, self.centralWidget())
-        )
+        overlay = IntegrationTokenOverlay(name, account, self._open_integrations, self.centralWidget())
+        overlay.connection_changed.connect(self._connections_workspace.refresh)
+        self._show_settings_overlay(overlay)
 
     def _open_x_integrations(self):
         from actions.x_personal import handle
@@ -5877,13 +5996,18 @@ class MainWindow(QMainWindow):
         from actions.whatsapp_personal import handle
 
         run = self.on_whatsapp_integrations or handle
-        self._show_settings_overlay(WhatsAppIntegrationsOverlay(run, self.centralWidget()))
+        overlay = WhatsAppIntegrationsOverlay(run, self.centralWidget())
+        overlay.connection_changed.connect(self._connections_workspace.update_whatsapp)
+        self._show_settings_overlay(overlay)
 
-    def _open_google_integrations(self):
+    def _open_google_integrations(self, service_key=None):
         overlay = GoogleIntegrationsOverlay(self.centralWidget())
+        overlay.status_changed.connect(self._connections_workspace.update_google)
         if self.on_google_integrations_change:
             overlay.changed.connect(self.on_google_integrations_change)
         self._show_settings_overlay(overlay)
+        if service_key:
+            overlay.focus_service(service_key)
 
     def _open_plugin_settings(self):
         sections = self.get_plugin_settings() if self.get_plugin_settings else []
