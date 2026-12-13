@@ -1,0 +1,81 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#0c0c0d;--text:#faf7f2;--muted:#afada9;--line:#2b2b2d;--hot:#ff682d;scroll-behavior:smooth}
+body{margin:0 auto;padding:0 6%;max-width:1600px;background:var(--bg);color:var(--text);font:16px/1.55 "Helvetica Neue",Arial,sans-serif}
+::selection{background:var(--hot);color:#111}
+a,button{color:inherit;text-decoration:none;transition:color .25s,background .25s,transform .25s}
+button{font:inherit;cursor:pointer;border:none;background:none;padding:0}
+a:focus-visible,button:focus-visible{outline:2px solid var(--hot);outline-offset:5px}
+.skip{position:absolute;top:-80px;z-index:1;background:var(--bg)}
+.skip:focus{top:0}
+header,nav,.logo,.talk,.eyebrow,.cta,figcaption,footer,.contact-row{display:flex;align-items:center}
+header,footer,figcaption{justify-content:space-between}
+header{min-height:96px;border-bottom:1px solid var(--line);font-size:15px}
+.logo{gap:10px;font-size:29px;font-weight:700;letter-spacing:-1.8px;line-height:1}
+.logo svg{width:30px;stroke:var(--hot);stroke-width:5;transition:transform .6s}
+.logo:hover svg{transform:rotate(90deg)}
+nav{gap:clamp(20px,3vw,52px);color:#c3c2bf}
+nav a:hover,footer a:hover,#mail:hover,span{color:var(--hot)}
+.talk,.cta,#copy{border:1px solid #454546;border-radius:40px;padding:11px 22px;gap:16px;font-weight:500}
+.talk span{font-size:20px;line-height:1}
+.talk:hover,#copy:hover,#motion:hover{background:#292929}
+section{border-bottom:1px solid var(--line);scroll-margin-top:20px;padding:clamp(65px,8vw,115px) 0}
+#about{position:relative;display:grid;grid-template-columns:54% 46%;align-items:center;min-height:clamp(580px,76svh,890px);padding:5vw 0}
+.copy{z-index:1;pointer-events:none;animation:enter .7s both}
+.copy a{pointer-events:auto}
+@keyframes enter{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+.eyebrow,small{font:12px/1.4 ui-monospace,Menlo,monospace;text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}
+.eyebrow{margin:0;gap:14px}
+i{width:8px;height:8px;background:var(--hot);border-radius:50%;box-shadow:0 0 0 5px #ff682d17}
+h1,h2,h3{font-weight:500;margin:0;line-height:.97;letter-spacing:-.052em}
+h1{font-size:clamp(60px,8.7vw,139px);margin:32px 0 24px}
+.intro{max-width:420px;font-size:clamp(17px,1.42vw,22px);color:var(--muted);margin:0 0 35px;letter-spacing:-.02em}
+.cta{background:var(--hot);color:#150d09;border:0;padding:14px 24px;gap:26px;width:fit-content;font-weight:600}
+.cta:hover{background:#ff8757;transform:translateY(-3px)}
+.cta b{font-size:21px;line-height:1}
+figure{margin:0;position:relative;aspect-ratio:1}
+canvas{display:block;width:100%;height:auto}
+#hero{position:absolute;width:118%;left:-10%;top:-10%;background:radial-gradient(ellipse closest-side,#ff4f0b12,transparent)}
+figcaption{position:absolute;right:0;bottom:-12px;gap:20px}
+#motion,#close{width:40px;height:40px;border-radius:50%;border:1px solid #444;background:var(--bg)}
+#skills{display:grid;grid-template-columns:1fr 3fr;align-items:start;padding:48px 0}
+#skills .eyebrow{padding-top:7px}
+ul{display:flex;flex-wrap:wrap;list-style:none;gap:10px 28px;margin:0;padding:0;justify-content:flex-end}
+li{font-size:clamp(18px,1.7vw,28px);letter-spacing:-.04em}
+li+li:before{content:"/";color:#555;margin-right:28px}
+h2{font-size:clamp(46px,6.3vw,98px);margin:26px 0 45px}
+#work{display:grid;grid-template-columns:repeat(3,1fr);gap:2vw}
+.project{text-align:left;min-width:0}
+.project canvas,dialog canvas{background:#171719;border-radius:14px;transition:transform .4s}
+.project:hover canvas{transform:translateY(-6px)}
+h3{font-size:32px;margin:22px 0 10px;letter-spacing:-.045em}
+.project h3 span{float:right;font-size:24px}
+.project p,dialog p{margin:0;color:var(--muted)}
+dialog{border:1px solid #424244;padding:24px;width:min(90%,600px);border-radius:24px;background:var(--bg)}
+dialog::backdrop{background:#000b;backdrop-filter:blur(8px)}
+#close{position:absolute;right:32px;top:32px;font-size:24px}
+#contact{text-align:center}
+#contact .eyebrow,.contact-row{justify-content:center}
+#contact h2{font-size:clamp(70px,12vw,180px)}
+.contact-row{flex-wrap:wrap;gap:20px}
+#mail{font-size:clamp(21px,2vw,30px);letter-spacing:-.04em;overflow-wrap:anywhere}
+#copy{font-size:14px}
+footer{padding:30px 0;gap:10px}
+@media(max-width:800px){
+  header{flex-wrap:wrap;gap:20px;padding:20px 0}
+  nav{order:3;width:100%;justify-content:space-between;gap:8px}
+  #about,#skills,#work{display:block}
+  #about{padding:56px 0 40px}
+  h1{font-size:16vw}
+  .intro{max-width:34ch}
+  figure{width:min(95%,430px);margin:30px auto 36px}
+  figcaption{bottom:-36px}
+  #skills{padding:38px 0}
+  ul{margin-top:18px;justify-content:start;gap:10px 18px}
+  li+li:before{display:none}
+  .project{width:100%;margin-bottom:32px}
+  footer small{max-width:14ch}
+}
+@media(prefers-reduced-motion:reduce){
+  :root{scroll-behavior:auto}
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}

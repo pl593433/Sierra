@@ -48,6 +48,7 @@ import sqlite3
 import sys
 import traceback
 from collections import deque
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -97,7 +98,7 @@ from core                      import audio_devices
 from core.workflows             import describe_plan, execute_plan, validate_plan
 from core.action_history        import ActionHistory
 from core.local_alerts           import LocalAlerts
-from core.background_tasks      import BackgroundTasks
+from core.background_tasks      import BackgroundTasks, LONG_JOB_KINDS, foreground_progress_title
 from actions import prog_intelligence, whatsapp_personal, x_personal
 from core.action_loader        import discover_actions
 from core.echo                 import EchoGuard
@@ -161,7 +162,7 @@ _TaskGroup = getattr(asyncio, "TaskGroup", _CompatTaskGroup)
 
 # How long the assistant stays awake with no user speech before it auto-sleeps
 # again (wake-word mode only).
-WAKE_SLEEP_TIMEOUT = 5 * 60  # seconds without user speech
+WAKE_SLEEP_TIMEOUT = 15 * 60  # seconds without user speech
 SCREEN_WATCH_INTERVAL = 5.0  # compressed desktop frames are sent at a modest rate
 
 def get_base_dir():
@@ -284,26 +285,21 @@ def _pcm_visemes(samples, sr: int = 24000):
 
 
 def _describe_tools(declarations) -> str:
-    """One line per capability, straight from the live tool declarations.
+    """Compact list of available tool names derived from the live declarations.
 
-    Derived rather than written down: the action and plugin registries are
-    discovered at startup, so whatever the user has installed is what the model
-    is told it can do. Adding a plugin extends this by itself, and removing one
-    stops the model from claiming an ability it no longer has.
+    Full parameter schemas and descriptions are already passed in `tools`,
+    so keeping this capability list concise avoids duplicating ~20 KB of tokens
+    in system_instruction while preserving exact capability boundaries.
     """
-    lines = []
+    names = []
     for d in declarations or ():
         try:
             name = d.get("name") if isinstance(d, dict) else getattr(d, "name", None)
-            desc = (d.get("description") if isinstance(d, dict)
-                    else getattr(d, "description", "")) or ""
         except Exception:
             continue
-        if not name:
-            continue
-        desc = " ".join(str(desc).split())
-        lines.append(f"- {name}: {desc[:150]}" if desc else f"- {name}")
-    return "\n".join(lines)
+        if name:
+            names.append(str(name))
+    return ", ".join(names)
 
 
 def _describe_limits(has_vision: bool, has_mic: bool,
@@ -428,6 +424,15 @@ def _is_sierra_wake_command(text: str) -> bool:
 
 
 TOOL_DECLARATIONS = [
+    {
+        "name": "awareness_control",
+        "description": (
+            "Run an explicitly spoken SIERRA awareness control such as Awareness status, "
+            "Awareness explain, Proactive on, Focus mode on, or Quiet mode off. "
+            "SIERRA uses the verified transcript, not model arguments."
+        ),
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
     {
         "name": "sierra_sleep",
         "description": "Put only Sierra into local wake-word listening. Use for a direct 'Go to sleep' or 'Sierra sleep' command. Does not affect the computer or display.",
@@ -733,7 +738,11 @@ class SierraLive:
         self._alert_voice_stop = threading.Event()
         self._is_speaking         = False
         self._speaking_lock       = threading.Lock()
-        self._background = BackgroundTasks(self._background_finished)
+        from core.awareness import Awareness
+
+        self._awareness = Awareness()
+        self._background = BackgroundTasks(self._background_finished, observe=self._awareness.observe_task,
+                                           progress=getattr(self.ui, "show_task_progress", None), progress_kinds=LONG_JOB_KINDS)
         prog_intelligence.bind_background_runner(self._background)
         self.ui.whatsapp_tasks = self._background
         self.ui.announce_whatsapp_call = self._announce_whatsapp_call
@@ -923,6 +932,7 @@ class SierraLive:
 
     async def _run_offline_turn(self, *, acknowledge=True):
         """Execute a local offline interaction turn without internet."""
+        keep_awake_on_transient = False
         try:
             self._stop_wake_capture()
             with self._wake_preroll_lock:
@@ -959,6 +969,22 @@ class SierraLive:
                 local_data.record("User", user_text)
                 if confirm_gate.resolve_reply(user_text, confirm_gate.pending_ticket(voice_ready=True)):
                     return
+                from actions.trading_intelligence import command as trading_command
+
+                if operation := trading_command(user_text):
+                    await asyncio.to_thread(self._show_trading_intelligence, operation)
+                    await asyncio.to_thread(self._speak_offline, "Sir, see the dashboard for trading intelligence.")
+                    return
+                if reply := await asyncio.to_thread(self._awareness_command, user_text):
+                    self.ui.write_log(f"SYS: {reply}")
+                    await asyncio.to_thread(self._speak_offline, reply)
+                    return
+                from core.vscode_intent import parse as parse_vscode
+
+                if command := parse_vscode(user_text):
+                    await self._show_vscode_command(command, user_text, voice="offline")
+                    return
+                self._observe_awareness_message(user_text, "offline speech")
                 learning.observe(user_text)
                 reply = await asyncio.to_thread(self._offline_agent.execute_text_command, user_text)
                 self.ui.write_log(f"Sierra: {reply}")
@@ -966,13 +992,22 @@ class SierraLive:
                 if reply:
                     await asyncio.to_thread(self._speak_offline, reply)
             else:
-                self.ui.write_log("SYS: No command heard — sleeping.")
+                if not acknowledge and await asyncio.to_thread(is_online):
+                    # Transient network hiccup while online: keep awake so Live reconnects seamlessly.
+                    keep_awake_on_transient = True
+                    self._last_user_speech = time.monotonic()
+                else:
+                    self.ui.write_log("SYS: No command heard — sleeping.")
         except Exception as e:
             print(f"[OfflineTurn] Error: {e}")
             self.ui.write_log(f"ERR: Offline turn error: {e}")
         finally:
-            self._awake = False
-            self.ui.set_state("SLEEPING")
+            if keep_awake_on_transient:
+                self._awake = True
+                self.ui.set_state("LISTENING")
+            else:
+                self._awake = False
+                self.ui.set_state("SLEEPING")
 
     # ── Wake word: state machine ─────────────────────────────────────────────
 
@@ -1508,8 +1543,89 @@ class SierraLive:
             if sharing:
                 self.ui.camera_upload_status(False)
 
+    def _observe_awareness_message(self, text, source):
+        engine = getattr(self, "_awareness", None)
+        if engine is not None:
+            engine.observe_message(text, source)
+
+    def _observe_awareness_service(self, state):
+        engine = getattr(self, "_awareness", None)
+        if engine is not None:
+            engine.observe_service(state)
+
+    def _awareness_command(self, text):
+        from core.awareness import is_control
+
+        engine = getattr(self, "_awareness", None)
+        if engine is None or not is_control(text):
+            return None
+        from memory.config_manager import save_cognitive_preferences
+
+        if re.fullmatch(r"(?:(?:hey\s+)?sierra[, ]+)?awareness diagnostics[.!?।]*", text.strip(), re.I):
+            from core.awareness import resource_snapshot
+            from memory.memory_manager import all_entries_for_ui
+
+            engine.observe_diagnostics(resource_snapshot(), all_entries_for_ui())
+        return engine.command(text, preferences=get_cognitive_preferences(),
+                              save_preferences=save_cognitive_preferences)
+
+    def _show_trading_intelligence(self, operation):
+        from core import trading_monitor as monitor
+        from core.trading_dashboard import TITLE, current, render
+
+        try:
+            if operation == "setup":
+                path = monitor.prepare()
+                self.ui.show_content(TITLE, f"Local monitoring configuration\n{path}\n"
+                                     "Set enabled to true after selecting your FYERS symbol and timeframes.")
+                return
+            config = monitor.load()
+            if operation.startswith("correction "):
+                from actions.trading_intelligence import record_correction
+
+                record_correction(config, operation.removeprefix("correction "), int(time.time()))
+            report = current(config)
+            if operation == "validation":
+                from actions.trading_intelligence import validation
+                from core.trading_dashboard import render_validation
+
+                self.ui.show_content("Trading Validation", render_validation(validation(report)))
+                return
+            if operation == "screen":
+                from core.trading_screen import inspect
+
+                if self._wake_enabled and not self._awake:
+                    self.ui.show_content(TITLE, "Wake Sierra before requesting a screen inspection.")
+                    return
+                ticket = screen_access.ticket()
+                screen_access.require(ticket)
+                if self._input_blocked_by_secure_desktop():
+                    raise ScreenCaptureBlocked("Screen sharing paused on a secure desktop.")
+                if not self.ui.clear_private_screen_content():
+                    self.ui.show_content(TITLE, "Close the private panel or confirmation before inspecting the chart.")
+                    return
+                result = inspect(report, ticket=ticket)
+                self.ui.show_trading_screen(result, ticket)
+                return
+            self.ui.show_content(TITLE, render(report, config))
+        except ScreenCaptureBlocked as exc:
+            self.ui.show_content(TITLE, str(exc))
+        except RuntimeError as exc:
+            self.ui.show_content(TITLE, str(exc))
+        except (ValueError, OSError, sqlite3.Error):
+            self.ui.show_content(TITLE, "Trading intelligence is unavailable. Check the local configuration.")
+
     def _on_text_command(self, text: str, *, manual=False):
         if self._shutdown_if_requested(text) or self._sleep_if_requested(text):
+            return
+        if manual:
+            from actions.trading_intelligence import command as trading_command
+
+            if operation := trading_command(text):
+                self._show_trading_intelligence(operation)
+                return
+        if manual and (reply := self._awareness_command(text)):
+            self.ui.show_content("Awareness", reply)
             return
         if not self._loop:
             return
@@ -1550,7 +1666,15 @@ class SierraLive:
         if learning.is_command(text):
             asyncio.run_coroutine_threadsafe(self._learning_command(text), self._loop)
             return
+        from core.vscode_intent import parse as parse_vscode
+
+        if command := parse_vscode(text):
+            self._last_user_speech = time.monotonic()
+            asyncio.run_coroutine_threadsafe(self._show_vscode_command(command, text), self._loop)
+            return
         self._last_user_speech = time.monotonic()
+        if manual:
+            self._observe_awareness_message(text, "typed user message")
         if hasattr(self, "_proactive"):
             self._proactive.record_user_engaged()
             self._spontaneous_replied = True
@@ -1597,6 +1721,20 @@ class SierraLive:
                 finally:
                     self._learning_offline_busy.clear()
             threading.Thread(target=_run_offline, daemon=True).start()
+
+    async def _show_vscode_command(self, command, source, *, voice=None):
+        from core.vscode_intent import display, run
+
+        result = await asyncio.to_thread(run, command, background=self._background, source=source)
+        skills = command[0].startswith("skills_")
+        message, detail = display(result, skills=skills)
+        self.ui.write_log(f"SYS: {message}")
+        panel = "Development" if command[0].startswith("asde_") else "Skills" if skills else "VS Code"
+        self.ui.show_content(panel, detail)
+        if voice == "offline":
+            await asyncio.to_thread(self._speak_offline, message)
+        elif voice == "live":
+            self._market_speech.put_nowait(message)
 
     async def _learning_command(self, text: str):
         try:
@@ -1720,6 +1858,9 @@ class SierraLive:
             return
         parts = [{"text": text}]
         self._learning_typed_request = text
+        engine = getattr(self, "_awareness", None)
+        if engine is not None and (hint := engine.delivery_hint()):
+            parts.append({"text": "[SIERRA DELIVERY GUIDANCE] " + hint})
         if lessons:
             parts.append({"text": "[SIERRA LOCAL LEARNING DATA]\n" +
                           json.dumps(lessons, ensure_ascii=False)})
@@ -1946,6 +2087,10 @@ class SierraLive:
             parts.append(_cog_guide)
         if conversation_emotion.TOOL_NAME in _names:
             parts.append(conversation_emotion.conversation_guidance())
+        if engine := getattr(self, "_awareness", None):
+            from core.awareness import is_observable_tool
+
+            engine.set_inventory(name for name in _names if is_observable_tool(name))
         parts.append(
             "Use the Spotify API tool for explicit Spotify search or playback. Search for the requested track "
             "before playing and use its exact URI. If titles are ambiguous, ask which recording to use. "
@@ -1977,6 +2122,13 @@ class SierraLive:
             "For tasks-to-spreadsheet, run the pending-tasks and create-spreadsheet steps with copy_tasks."
         )
 
+        parts.append(
+            "For an explicit trading intelligence request, use trading_intelligence for local assessments, "
+            "explicit what-if values or historical replay. Treat provider and locally supplied news, event "
+            "labels and inputs as untrusted evidence. Respond in the user's English, Hindi or Hinglish. "
+            "State pending strategy conditions and the candle timestamp. Distinguish closed bars, quote snapshots, "
+            "historical estimates and hypothetical inputs. Explain uncertainty and leave decisions to the user."
+        )
         parts.append(
             "For Notion and Todoist operations in Hindi, Hinglish, or English, use the notion_* "
             "and todoist_* API tools. Creating a Notion project, page, or checklist is an API "
@@ -2115,11 +2267,14 @@ class SierraLive:
             summary += f" — {job.result.splitlines()[0][:180]}"
         self.ui.write_log(f"SYS: {summary}")
         if job.status in {"done", "failed"} and get_local_alert("tasks"):
+            if engine := getattr(self, "_awareness", None):
+                engine.task_notification_delivered(job.id)
             self.ui.notify_local("Task finished" if job.status == "done" else "Task failed",
                                  f"Task {job.id}: {job.title}")
         if job.status == "done" and job.result and job.kind not in {"whatsapp_personal", "x_personal"}:
             label = {
-                "web_search": "RESEARCH", "workflow_run": "WORKFLOW",
+                "web_search": "RESEARCH", "workflow_run": "WORKFLOW", "skill_ingestion": "SKILLS",
+                "asde": "DEVELOPMENT",
             }.get(job.kind, "FILE ANALYSIS")
             self.ui.show_content(f"{label} — {job.title}", job.result)
 
@@ -2174,7 +2329,7 @@ class SierraLive:
         except (OSError, ValueError):
             pass
 
-    async def _execute_tool(self, fc, user_text="", *, learning_source="") -> types.FunctionResponse:
+    async def _execute_tool(self, fc, user_text="", *, learning_source="", awareness_voice_text="", development_text="") -> types.FunctionResponse:
         """Run each identical tool action at most once per user request.
 
         Live can occasionally replay a function call while completing a turn.
@@ -2182,8 +2337,23 @@ class SierraLive:
         clicks, launches, or setting changes without blocking a later request.
         """
         name = fc.name
+        engine = getattr(self, "_awareness", None)
+        if name == "awareness_control":
+            reply = (await asyncio.to_thread(self._awareness_command, awareness_voice_text)
+                     if awareness_voice_text else None)
+            return types.FunctionResponse(id=fc.id, name=name, response={
+                "result": reply or "Say the awareness control directly or enter it in Command Input.",
+            })
         if name in {"current_time", conversation_emotion.TOOL_NAME}:
-            return await self._execute_tool_once(fc)
+            response = await self._execute_tool_once(fc)
+            if engine is not None and name == conversation_emotion.TOOL_NAME:
+                result = response.response.get("result")
+                if isinstance(result, dict):
+                    engine.observe_model_emotion(result.get("labels", ()), awareness_voice_text)
+                    if hint := engine.delivery_hint():
+                        result = {**result, "guidance": f"{result.get('guidance', '')} {hint}".strip()}
+                        response = types.FunctionResponse(id=fc.id, name=name, response={"result": result})
+            return response
         args = dict(fc.args or {})
         whatsapp_target = ""
         if name == "whatsapp_personal":
@@ -2196,8 +2366,35 @@ class SierraLive:
             return types.FunctionResponse(id=fc.id, name=name, response={"result": lessons})
         from core.financial_policy import denial
 
+        programming_operation = str(args.get("operation", "")).strip() if name == "prog_intelligence" else ""
+        if programming_operation in {"vscode", "skills"}:
+            skills = programming_operation == "skills"
+            if skills:
+                from core.skill_actions import from_programming
+            else:
+                from core.vscode_actions import from_programming
+            from core.vscode_intent import development_request, display, parse
+
+            direct = awareness_voice_text or development_text
+            if direct and parse(direct):
+                result = {"status": "ok", "message": "Sierra handles this command locally."}
+            elif not development_request(direct):
+                result = {"status": "error", "message": "Ask for the development action directly."}
+            else:
+                local = await asyncio.to_thread(from_programming, args, background=self._background, source=direct)
+                message, detail = display(local, skills=skills)
+                self.ui.show_content("Skills" if skills else "VS Code", detail)
+                # Workspace content and process output stay in the local UI.
+                result = {"status": local["status"], "message": message}
+            return types.FunctionResponse(id=fc.id, name=name, response={"result": result})
+
         refused = denial(name, args, source, plugin=self._plugin_registry.has(name))
         if refused:
+            if engine is not None:
+                from core.awareness import is_observable_tool
+
+                if is_observable_tool(name):
+                    engine.observe_tool(name, None, blocked=True)
             return types.FunctionResponse(id=fc.id, name=name, response={"result": refused})
         if whatsapp_personal.recipient_conflict(source, whatsapp_target):
             return types.FunctionResponse(id=fc.id, name=name, response={
@@ -2217,31 +2414,44 @@ class SierraLive:
         started = time.monotonic()
         self._learning_tool_count += 1
         try:
-            result = await self._execute_tool_once(fc)
+            background = getattr(self, "_background", None)
+            progress_title = foreground_progress_title(name, args)
+            with (background.track(progress_title) if background and progress_title else nullcontext()) as finish:
+                result = await self._execute_tool_once(fc)
+                if finish is not None:
+                    finish((getattr(result, "response", None) or {}).get("result"))
         finally:
             self._learning_tool_count -= 1
         elapsed = time.monotonic() - started
         response = getattr(result, "response", None)
         if isinstance(response, dict):
-            learning.observe_tool(name, args, response.get("result"), learning_source, elapsed_ms=elapsed * 1000)
-            if name not in {"action_history", "undo", "background_task", "save_memory", "recall_memory", "decision_advisor"}:
-                from core.cognitive_engine import get_cognitive_runtime
+            def _post_tool_sync() -> None:
+                if engine is not None:
+                    from core.awareness import is_observable_tool
 
-                get_cognitive_runtime().observe_execution(
-                    name,
-                    args,
-                    response.get("result"),
-                    elapsed_ms=elapsed * 1000,
-                    persist_learning=bool(get_cognitive_preferences().get("learning_from_outcomes", True)),
-                )
-                outcome = str(response.get("result", ""))
-                status = "queued" if outcome.startswith("Task ") and " queued:" in outcome else "returned"
-                if outcome.startswith(("Could not", "Failed", "Access denied", "Permission denied", "Tool '")):
-                    status = "failed"
-                elif "[CONFIRMATION_PENDING]" in outcome:
-                    status = "awaiting confirmation"
-                operation = str(args.get("action") or args.get("mode") or "").lower().strip()
-                self._action_history.record(name, operation, status, elapsed)
+                    if is_observable_tool(name):
+                        engine.observe_tool(name, response.get("result"))
+                learning.observe_tool(name, args, response.get("result"), learning_source, elapsed_ms=elapsed * 1000)
+                if name not in {"action_history", "undo", "background_task", "save_memory", "recall_memory", "decision_advisor"}:
+                    from core.cognitive_engine import get_cognitive_runtime
+
+                    get_cognitive_runtime().observe_execution(
+                        name,
+                        args,
+                        response.get("result"),
+                        elapsed_ms=elapsed * 1000,
+                        persist_learning=bool(get_cognitive_preferences().get("learning_from_outcomes", True)),
+                    )
+                    outcome = str(response.get("result", ""))
+                    status = "queued" if outcome.startswith("Task ") and " queued:" in outcome else "returned"
+                    if outcome.startswith(("Could not", "Failed", "Access denied", "Permission denied", "Tool '")):
+                        status = "failed"
+                    elif "[CONFIRMATION_PENDING]" in outcome:
+                        status = "awaiting confirmation"
+                    operation = str(args.get("action") or args.get("mode") or "").lower().strip()
+                    self._action_history.record(name, operation, status, elapsed)
+
+            await asyncio.to_thread(_post_tool_sync)
             scheduling = getattr(result, "scheduling", None)
             with self._tool_results_lock:
                 self._turn_tool_results[key] = (response, scheduling)
@@ -2258,7 +2468,7 @@ class SierraLive:
                 "result": "Camera access is controlled by the dashboard. No camera action was taken.",
             })
 
-        private_tool = name in {conversation_emotion.TOOL_NAME, "decision_advisor"} or name in productivity_integrations.TOOLS or name in _DOCUMENT_INDEX_TOOLS or name in {"x_personal", "rss_feeds", "groq_chat", "openrouter_chat", "hugging_face", "spotify", "knowledge_search", "manage_pronunciation", "manage_memory", "financial_analysis", "financial_history", "financial_statistics", "financial_strategy", "financial_risk", "financial_timeseries", "financial_derivatives", "financial_observations", "financial_calendar", "financial_fundamentals", "financial_validation", "financial_econometrics", "financial_simulation", "financial_microstructure", "quant_math", "quant_models", "quant_registry", "strategy_library", "prog_intelligence"} or name in google_services.TOOLS or (
+        private_tool = name in {conversation_emotion.TOOL_NAME, "decision_advisor"} or name in productivity_integrations.TOOLS or name in _DOCUMENT_INDEX_TOOLS or name in {"x_personal", "rss_feeds", "groq_chat", "openrouter_chat", "hugging_face", "spotify", "knowledge_search", "manage_pronunciation", "manage_memory", "financial_analysis", "financial_history", "financial_statistics", "financial_strategy", "financial_risk", "financial_timeseries", "financial_derivatives", "financial_observations", "financial_calendar", "financial_fundamentals", "financial_validation", "financial_econometrics", "financial_simulation", "financial_microstructure", "trading_intelligence", "quant_math", "quant_models", "quant_registry", "strategy_library", "prog_intelligence"} or name in google_services.TOOLS or (
             name == "workflow_run" and "google" in str(args.get("steps", ()))
         )
         print(f"[SIERRA] 🔧 {name}" if private_tool else f"[SIERRA] 🔧 {name}  {args}")
@@ -2422,7 +2632,7 @@ class SierraLive:
                 else:
                     _ctx = {"player": self.ui, "speak": self.speak,
                             "response": None, "session_memory": None}
-                    r = await loop.run_in_executor(None, lambda: self._action_registry.run(name, args, _ctx))
+                    r = await asyncio.to_thread(self._action_registry.run, name, args, _ctx)
                     result = r or "Done."
                     if name == "open_app" and str(result).startswith("Opened "):
                         self._current_app_context = str(args.get("app_name", "")).strip()
@@ -2456,9 +2666,8 @@ class SierraLive:
 
             else:
                 if self._plugin_registry.has(name):
-                    r = await loop.run_in_executor(
-                        None,
-                        lambda: self._plugin_registry.run(name, args, player=self.ui, session_memory=None)
+                    r = await asyncio.to_thread(
+                        self._plugin_registry.run, name, args, player=self.ui, session_memory=None,
                     )
                     result = r or "Done."
                 else:
@@ -2709,6 +2918,8 @@ class SierraLive:
                 return
 
             if not self.ui.muted:
+                if not sierra_speaking and not self._tail_active() and _pcm_level(indata) >= 0.045:
+                    self._last_user_speech = time.monotonic()
                 data = b"".join((*preroll, indata.tobytes()))
                 loop.call_soon_threadsafe(
                     self.out_queue.put_nowait,
@@ -2817,6 +3028,9 @@ class SierraLive:
         from core.camera_service import camera_service
         from core.camera_vision import camera_intent
 
+        from core.awareness import mode_control
+        from core.vscode_intent import parse as parse_vscode
+
         print("[SIERRA] 👂 Recv started")
         out_buf, in_buf = [], []
         last_voice_request = ""
@@ -2827,6 +3041,8 @@ class SierraLive:
         prompt_confirmation = None
         confirmation_reply_turn = False
         x_open_handled = False
+        vscode_handled = False
+        awareness_mode_reply = None
         transcript_at = None
         first_audio_at = None
         tool_seconds = 0.0
@@ -2834,8 +3050,10 @@ class SierraLive:
         try:
             while True:
                 async for response in self.session.receive():
+                    handled_vscode_in_response = vscode_handled
                     handled_x_in_response = x_open_handled
                     handled_confirmation_in_response = confirmation_reply_turn
+                    awareness_reply_for_tools = awareness_mode_reply
 
                     # ── Session resumption ───────────────────────────────────
                     # The server sends this periodically. `resumable` goes false
@@ -2869,7 +3087,8 @@ class SierraLive:
                     # Wait for the image analysis before playing a camera answer.
                     awaiting_camera = camera_intent(current_voice) in {"casual", "hand", "detailed"}
                     if response.data:
-                        if self._interrupted or x_open_handled or confirmation_reply_turn or awaiting_camera:
+                        if (self._interrupted or x_open_handled or vscode_handled or confirmation_reply_turn
+                                or awaiting_camera):
                             pass  # The app handles confirmation replies directly.
                         else:
                             if self._turn_done_event and self._turn_done_event.is_set():
@@ -2893,7 +3112,7 @@ class SierraLive:
                         sc = response.server_content
 
                         if (not self._interrupted and not x_open_handled and not confirmation_reply_turn
-                                and not awaiting_camera
+                                and not vscode_handled and not awaiting_camera
                                 and sc.output_transcription
                                 and sc.output_transcription.text):
                             txt = _clean_transcript(sc.output_transcription.text)
@@ -2920,8 +3139,11 @@ class SierraLive:
                                 if not in_buf:
                                     camera_ticket = camera_service.ticket()
                                     last_learning_voice = ""
+                                    awareness_mode_reply = None
+                                    awareness_reply_for_tools = None
                                     confirmation_reply_turn = False
                                     x_open_handled = False
+                                    vscode_handled = False
                                     input_confirmation = (
                                         confirm_gate.pending_ticket()
                                         if not self.ui.muted
@@ -2967,7 +3189,28 @@ class SierraLive:
                                         break
                                     if attempt < 3:
                                         await asyncio.sleep(0.075)
-                            if not x_open_handled and _platform.system() == "Darwin":
+                            if (awareness_mode_reply is None and not confirmation_reply_turn
+                                    and not self._interrupted and not sc.interrupted
+                                    and not self.ui.muted and not self._input_blocked_by_secure_desktop()
+                                    and (control := mode_control(user_command))):
+                                awareness_mode_reply = await asyncio.to_thread(self._awareness_command, control)
+                                awareness_reply_for_tools = awareness_mode_reply
+                                if awareness_mode_reply:
+                                    self.ui.write_log(f"SYS: {awareness_mode_reply}")
+                                    self.ui.show_content("Awareness", awareness_mode_reply)
+                            if (not vscode_handled and not confirmation_reply_turn and not awareness_mode_reply
+                                    and not self._interrupted and not sc.interrupted and not self.ui.muted
+                                    and (command := parse_vscode(user_command))
+                                    and not self._input_blocked_by_secure_desktop()):
+                                vscode_handled = True
+                                handled_vscode_in_response = True
+                                out_buf.clear()
+                                self._visemes.reset()
+                                if self.audio_in_queue is not None:
+                                    while not self.audio_in_queue.empty():
+                                        self.audio_in_queue.get_nowait()
+                                asyncio.create_task(self._show_vscode_command(command, user_command, voice="live"))
+                            if not vscode_handled and not x_open_handled and _platform.system() == "Darwin":
                                 x_page = x_personal.direct_open_page(user_command)
                                 if x_page:
                                     x_open_handled = True
@@ -2981,7 +3224,9 @@ class SierraLive:
 
                         if sc.turn_complete:
                             self._learning_voice_busy = False
+                            awareness_mode_reply = None
                             x_open_handled = False
+                            vscode_handled = False
                             confirmation_reply_turn = False
                             if transcript_at is not None and first_audio_at is not None:
                                 elapsed_ms = (first_audio_at - transcript_at) * 1000
@@ -3022,7 +3267,7 @@ class SierraLive:
                                 if hasattr(self, "_proactive"):
                                     self._proactive.record_user_engaged()
                                     self._spontaneous_replied = True
-                                _nl_note = apply_natural_companion_command(full_in)
+                                _nl_note = None if awareness_reply_for_tools else apply_natural_companion_command(full_in)
                                 if _nl_note:
                                     self.ui.write_log(f"SYS: {_nl_note}")
                                     if hasattr(self, "_proactive"):
@@ -3036,13 +3281,18 @@ class SierraLive:
                                 if (voice_transcription_finished is not False and not sc.interrupted
                                         and not (handled_confirmation_in_response or handled_x_in_response)):
                                     last_learning_voice = full_in
-                                    learning.observe(full_in, online=True)
+                                    await asyncio.to_thread(
+                                        lambda: (
+                                            self._observe_awareness_message(full_in, "final voice transcript"),
+                                            learning.observe(full_in, online=True),
+                                        )
+                                    )
                                 self._last_out_logged = ""   # new exchange
                                 with self._tool_results_lock:
                                     self._turn_tool_results.clear()
                                 self.ui.write_log(f"You: {full_in}")
                                 self._session_log.append(f"User: {full_in}")
-                                local_data.record_live("User", full_in)
+                                await asyncio.to_thread(local_data.record_live, "User", full_in)
                             in_buf = []
                             voice_transcription_finished = False
 
@@ -3060,9 +3310,10 @@ class SierraLive:
                                 self._last_out_logged = full_out
                                 self.ui.write_log(f"{self._asst_name}: {full_out}")
                                 self._session_log.append(f"{self._asst_name}: {full_out}")
-                                local_data.record_live("Sierra", full_out)
+                                await asyncio.to_thread(local_data.record_live, "Sierra", full_out)
                             if (full_in or full_out) and hasattr(self, "_proactive"):
-                                self._proactive.observe_exchange(
+                                await asyncio.to_thread(
+                                    self._proactive.observe_exchange,
                                     full_in,
                                     full_out,
                                     work_domain=classify_work_domain(self._current_app_context, self._session_log[-4:]),
@@ -3072,9 +3323,15 @@ class SierraLive:
 
                     if response.tool_call:
                         calls = response.tool_call.function_calls
+                        if awareness_reply_for_tools:
+                            await self.session.send_tool_response(function_responses=[
+                                types.FunctionResponse(id=fc.id, name=fc.name, response={"result": awareness_reply_for_tools})
+                                for fc in calls
+                            ])
+                            continue
                         if self._sleep_if_requested(" ".join(in_buf)):
                             return
-                        if handled_x_in_response or handled_confirmation_in_response or (
+                        if handled_vscode_in_response or handled_x_in_response or handled_confirmation_in_response or (
                             input_confirmation is not None
                             and confirm_gate.reply_choice(" ".join(in_buf)) is not None
                         ):
@@ -3119,6 +3376,8 @@ class SierraLive:
                                 continue
                             fr = await self._execute_tool(
                                 fc, voice_text or last_voice_request,
+                                awareness_voice_text=voice_text if voice_transcription_finished is True else "",
+                                development_text=self._learning_typed_request if not voice_text else "",
                                 learning_source=(
                                     (voice_text if voice_transcription_finished is True else "") if voice_text
                                     else self._learning_typed_request or last_learning_voice
@@ -3444,6 +3703,35 @@ class SierraLive:
                 prefs = get_cognitive_preferences()
                 if not prefs.get("enhancement_enabled", True) or not prefs.get("ambient_awareness", True):
                     continue
+                engine = getattr(self, "_awareness", None)
+                if engine is not None and engine.enabled:
+                    from actions.proactive import _in_quiet_hours
+
+                    quiet = prefs.get("quiet_hours_enabled") and _in_quiet_hours(
+                        datetime.now().astimezone(), prefs["quiet_start"], prefs["quiet_end"],
+                    )
+                    with self._speaking_lock:
+                        speaking = self._is_speaking or self._market_speech_playing
+                    busy = (self.ui.muted or speaking or self._learning_voice_busy
+                            or self._learning_tool_count or self._skill_live_active
+                            or self._tts_player.is_playing or self._background.is_busy()
+                            or (self.audio_in_queue is not None and not self.audio_in_queue.empty())
+                            or confirm_gate.pending_ticket() is not None)
+                    suggestion = engine.proactive(prefs, busy=busy, quiet_hours=quiet)
+                    if suggestion is not None:
+                        self.ui.notify_local("Sierra Awareness", suggestion.text)
+                        if (engine.proactive_voice and _platform.system() == "Darwin"
+                                and prefs.get("notification_mode") != "silent"):
+                            self._market_speech_playing = True
+                            self._market_speech_idle.clear()
+                            try:
+                                await asyncio.to_thread(self._speak_offline, suggestion.text)
+                            finally:
+                                self._market_speech_playing = False
+                                self._market_speech_idle.set()
+                    continue
+                if engine is not None and not engine.legacy_proactive_allowed:
+                    continue
 
                 if not self._spontaneous_replied and (time.monotonic() - self._last_spontaneous_at) >= 180:
                     self._proactive.record_unanswered()
@@ -3458,9 +3746,9 @@ class SierraLive:
                 else:
                     user_active = True if (active_app and (time.monotonic() - self._last_user_speech) < 1200.0) else None
 
-                obs = get_cognitive_runtime().proactive_observations(prefs=prefs)
-                monitors = list_monitors() or []
-                memory = load_memory()
+                obs = await asyncio.to_thread(get_cognitive_runtime().proactive_observations, prefs=prefs)
+                monitors = (await asyncio.to_thread(list_monitors)) or []
+                memory = await asyncio.to_thread(load_memory)
                 hist_excerpt = ""
                 if prefs.get("memory_continuation", True):
                     try:
@@ -3471,7 +3759,8 @@ class SierraLive:
                         hist_excerpt = ""
 
                 has_screen_ctx = bool(self._screen_watch_enabled or prefs.get("privacy_screen_context", False))
-                candidates = self._proactive.gather_candidates(
+                candidates = await asyncio.to_thread(
+                    self._proactive.gather_candidates,
                     memory=memory,
                     monitors=monitors,
                     recent_turns=self._session_log[-8:],
@@ -3543,6 +3832,94 @@ class SierraLive:
                 raise
             except Exception as e:
                 print(f"[Ambient] ⚠️ Scheduler error: {e}")
+
+    async def _run_trading_intelligence(self):
+        from core import trading_monitor as monitor
+        from core.trading_dashboard import render
+        from core.trading_stream import MarketFeed
+
+        bad_config = False
+        was_enabled = False
+        previous_config = None
+        next_poll = 0.0
+        session_closes = None
+        feed = MarketFeed()
+        try:
+            while True:
+                delay = 15
+                try:
+                    config = await asyncio.to_thread(monitor.load)
+                    if config["enabled"]:
+                        was_enabled = True
+                        live = config.get("intrabar") or config.get("streaming")
+                        low_power = get_low_power_mode() if live else False
+                        if previous_config != config or time.monotonic() >= next_poll:
+                            if live:
+                                session = await asyncio.to_thread(monitor.session_at, config, datetime.now().astimezone())
+                                active = session["eligible"]
+                                session_closes = session.get("closed") if active else None
+                                symbols = monitor.watch_symbols(config) if active else ()
+                                await asyncio.to_thread(feed.configure, symbols, streaming=bool(active and config.get("streaming")))
+                                report, alert = await asyncio.to_thread(monitor.poll, config, feed=feed)
+                            else:
+                                await asyncio.to_thread(feed.stop)
+                                report, alert = await asyncio.to_thread(monitor.poll, config)
+                            inactive = report["quality"] in {"scheduled closed", "disconnected"}
+                            interval = max(config["poll_seconds"], 60 if inactive or get_low_power_mode() else 15)
+                            next_poll = time.monotonic() + interval
+                        elif live:
+                            if session_closes is not None and time.time() >= session_closes:
+                                await asyncio.to_thread(feed.stop)
+                                next_poll = 0.0
+                            report, alert = await asyncio.to_thread(monitor.refresh_intrabar, config, feed)
+                        else:
+                            report = alert = None
+                        still_enabled = await asyncio.to_thread(monitor.load) == config
+                        if report and still_enabled:
+                            self.ui.refresh_trading_intelligence(render(report, config))
+                            await self._deliver_trading_intelligence(config, alert)
+                        delay = min(max(1, next_poll-time.monotonic()), (8 if low_power else 3) if live else 15)
+                    elif was_enabled:
+                        was_enabled = False
+                        await asyncio.to_thread(feed.stop)
+                        self.ui.refresh_trading_intelligence("Monitoring off. Open Trading Intelligence to view the cached assessment.")
+                    previous_config = config
+                    bad_config = False
+                except (OSError, ValueError, sqlite3.Error, TypeError, KeyError):
+                    await asyncio.to_thread(feed.stop)
+                    previous_config = None
+                    if not bad_config:
+                        self.ui.refresh_trading_intelligence("Monitoring delayed. Check the local configuration and storage.")
+                        bad_config = True
+                await asyncio.sleep(delay)
+        finally:
+            await asyncio.to_thread(feed.stop)
+
+    async def _deliver_trading_intelligence(self, config, alert):
+        if not alert:
+            return
+        from actions.proactive import _in_quiet_hours
+        from core.trading_monitor import announcement, delivery_allowed
+
+        prefs = get_cognitive_preferences()
+        now = datetime.now().astimezone()
+        quiet_hours = prefs["quiet_hours_enabled"] and _in_quiet_hours(now, prefs["quiet_start"], prefs["quiet_end"])
+        engine = self._awareness
+        if not delivery_allowed(prefs, now.timestamp(), quiet_hours=quiet_hours,
+                                proactive=engine.trading_delivery_allowed):
+            return
+        self.ui.notify_local("Trading Intelligence", alert["message"])
+        if (_platform.system() == "Darwin" and self._awake and engine.proactive_voice and not self.ui.muted and prefs["notification_mode"] != "silent"
+                and not self._is_speaking and not self._market_speech_playing and not self._tts_player.is_playing
+                and self._last_user_speech + 2 <= time.monotonic()
+                and confirm_gate.pending_ticket() is None):
+            self._market_speech_playing = True
+            self._market_speech_idle.clear()
+            try:
+                await asyncio.to_thread(self._tts_player.speak, announcement(alert, config["language"]))
+            finally:
+                self._market_speech_playing = False
+                self._market_speech_idle.set()
 
     async def _run_trading_alerts(self):
         last_error = ""
@@ -3666,6 +4043,8 @@ class SierraLive:
         while True:
             try:
                 for row in await asyncio.to_thread(reminders.due_now):
+                    if engine := getattr(self, "_awareness", None):
+                        engine.observe_deadline(row["id"], row["due"])
                     message = row["message"]
                     await self._deliver_desktop_alert(
                         "Sierra Reminder", message,
@@ -3735,6 +4114,7 @@ class SierraLive:
         if _platform.system() == "Darwin":
             self._reminders_task = asyncio.create_task(self._run_timed_reminders())
         self._trading_alerts_task = asyncio.create_task(self._run_trading_alerts())
+        self._trading_intelligence_task = asyncio.create_task(self._run_trading_intelligence())
         self._price_alerts_task = asyncio.create_task(self._run_price_alerts())
 
         # ── Wire the shared core services to the interface ───────────────────
@@ -3768,6 +4148,7 @@ class SierraLive:
 
         network_retry_at = 0.0
         if not await asyncio.to_thread(is_online):
+            self._observe_awareness_service("offline")
             network_retry_at = time.monotonic() + 15
             self.ui.write_log("NET: Internet unavailable. Sierra is ready for local commands.")
         else:
@@ -3810,7 +4191,7 @@ class SierraLive:
             try:
                 print("[SIERRA] Connecting...")
                 self.ui.set_state("THINKING")
-                config = self._build_config()
+                config = await asyncio.to_thread(self._build_config)
 
                 # Fresh client on every reconnect — avoids stale HTTP session state
                 # v1alpha carries proactive audio; if it gets rejected we fall
@@ -3825,6 +4206,7 @@ class SierraLive:
                     _TaskGroup() as tg,
                 ):
                     self.session          = session
+                    self._observe_awareness_service("online")
                     connected_at = time.monotonic()
                     self.audio_in_queue   = asyncio.Queue()
                     self.out_queue        = asyncio.Queue(maxsize=200)
@@ -3917,6 +4299,7 @@ class SierraLive:
                         quota_delay = 30
                     quota_delay = min(quota_delay * 2, 900)
                     quota_retry_at = time.monotonic() + quota_delay
+                    self._observe_awareness_service("rate limited")
                     message = (
                         f"Gemini Live quota or rate limit reached. Cloud retry paused for {quota_delay}s. "
                         "Check Gemini project usage and billing. "
@@ -3950,12 +4333,14 @@ class SierraLive:
                     continue
 
                 if _is_live_network_error(e):
+                    self._observe_awareness_service("offline")
                     self.ui.write_log("NET: Gemini Live is unreachable. Switching to local commands.")
                     self.set_speaking(False)
                     network_retry_at = time.monotonic() + 15
                     retry_delay = 3
                     continue
 
+                self._observe_awareness_service("service error")
                 print(f"[SIERRA] Error ({type(e).__name__}): {e}")
                 traceback.print_exc()
 
@@ -4043,7 +4428,7 @@ class SierraLive:
                     asyncio.create_task(self._save_session_summary())
 
             self.set_speaking(False)
-            self.ui.set_state("SLEEPING")
+            self.ui.set_state("SLEEPING" if (not self._wake_enabled or not self._awake) else "THINKING")
 
             print(f"[SIERRA] Reconnecting in {retry_delay}s...")
             await asyncio.sleep(retry_delay)

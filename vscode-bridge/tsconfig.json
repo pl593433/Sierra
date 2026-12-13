@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "CommonJS", "rootDir": "src", "outDir": "out",
+    "strict": true, "skipLibCheck": true, "esModuleInterop": true
+  },
+  "include": ["src/**/*.ts"]
+}

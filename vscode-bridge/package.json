@@ -1,0 +1,36 @@
+{
+  "name": "sierra-development-bridge",
+  "displayName": "Sierra Development Bridge",
+  "description": "Local workspace and editor operations for Sierra.",
+  "version": "0.1.1",
+  "publisher": "SierraLocal",
+  "engines": { "vscode": "^1.95.0" },
+  "categories": ["Other"],
+  "extensionKind": ["ui"],
+  "main": "./out/extension.js",
+  "activationEvents": ["onStartupFinished", "onCommand:sierraBridge.start", "onCommand:sierraBridge.stop"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": "limited", "description": "Start requires explicit workspace trust." },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "sierraBridge.start", "title": "Sierra: Start Development Bridge" },
+      { "command": "sierraBridge.stop", "title": "Sierra: Stop Development Bridge" }
+    ],
+    "configuration": {
+      "title": "Sierra Development Bridge",
+      "properties": {
+        "sierraBridge.idleSeconds": {
+          "type": "number", "default": 120, "minimum": 5, "maximum": 3600, "scope": "application",
+          "description": "Close the local listener after this many seconds without bridge requests."
+        }
+      }
+    }
+  },
+  "scripts": { "build": "tsc -p .", "package": "npm run build && vsce package" },
+  "devDependencies": {
+    "@types/node": "^20.19.0", "@types/vscode": "~1.95.0",
+    "@vscode/vsce": "^3.0.0", "typescript": "~5.9.3"
+  }
+}

@@ -290,6 +290,11 @@ def python_ast_map(file_path: str | Path) -> dict[str, Any]:
     if not p.exists():
         return {"status": "error", "message": f"File not found: {p}"}
     text = p.read_text(encoding="utf-8", errors="replace")
+    return python_source_map(text, str(p))
+
+
+def python_source_map(text: str, p: str) -> dict[str, Any]:
+    """Analyze an already scoped snapshot without reopening the project path."""
     try:
         tree = ast.parse(text, filename=str(p))
     except SyntaxError as exc:

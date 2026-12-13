@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from typing import Callable
 
-from core.background_tasks import checkpoint
+from core.background_tasks import checkpoint, progress_span
 
 _LABELS = {
     "analyze_file": "Analyze the file",
@@ -103,25 +103,28 @@ def execute_plan(title: str, plan: list[dict], run: Callable[[str, dict], object
     for index, step in enumerate(plan, 1):
         kind = step["kind"]
         label = _LABELS[kind]
-        checkpoint(f"Step {index}/{total} — {label}")
+        start, end = 5 + 90 * (index - 1) // total, 5 + 90 * index // total
+        checkpoint(f"Step {index}/{total} — {label}", percent=start)
         if kind == "save_note":
             combined = "\n\n".join(outputs)
-            result = _save_research_note(title, combined, {})
+            with progress_span(start, end):
+                result = _save_research_note(title, combined, {})
             _verified_note(result)
             return result
 
-        if kind == "analyze_file":
-            result = run("file_processor", {
-                "file_path": step["file_path"], "action": "analyze", "save": False,
-            })
-        else:
-            result = run("web_search", {
-                "mode": "research", "query": step["query"],
-                "document_path": step.get("file_path", ""),
-            })
+        with progress_span(start, end):
+            if kind == "analyze_file":
+                result = run("file_processor", {
+                    "file_path": step["file_path"], "action": "analyze", "save": False,
+                })
+            else:
+                result = run("web_search", {
+                    "mode": "research", "query": step["query"],
+                    "document_path": step.get("file_path", ""),
+                })
         if not result or result.startswith(_FAILURES):
             raise RuntimeError(f"Step {index} stopped: {result or 'no result returned'}")
-        checkpoint(f"Step {index}/{total} — Checking the result")
+        checkpoint(f"Step {index}/{total} — Checking the result", percent=end)
         if kind != "analyze_file":
             result = _verified_note(result)
         outputs.append(f"## {label}\n\n{result}")
@@ -131,7 +134,7 @@ def execute_plan(title: str, plan: list[dict], run: Callable[[str, dict], object
 def _execute_google_plan(plan, run):
     outputs = []
     for index, step in enumerate(plan, 1):
-        checkpoint(f"Google step {index}/{len(plan)}")
+        checkpoint(f"Google step {index}/{len(plan)}", percent=5 + 90 * (index - 1) // len(plan))
         arguments = dict(step["arguments"])
         if step["copy_tasks"]:
             data = outputs[-1]["data"]

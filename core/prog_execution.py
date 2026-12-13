@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from core.financial_policy import child_execution_environment
+from core.financial_policy import child_execution_environment, denial, executable_financial_reason
 from core.prog_env import check_runtime_for_language, detect_language, normalize_language
 
 # Destructive host command patterns rejected from execution
@@ -47,7 +47,7 @@ def _check_safety_block(code: str) -> str | None:
 def _minimal_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = child_execution_environment()
     if extra:
-        env.update(extra)
+        env.update(child_execution_environment(extra))
     return env
 
 
@@ -202,7 +202,7 @@ def execute_code_isolated(
     enable_sanitizers: bool = True,
 ) -> dict[str, Any]:
     """Compile/execute code inside an isolated temporary workspace with sanitized env."""
-    safety_err = _check_safety_block(code)
+    safety_err = executable_financial_reason(code, args=args, stdin=stdin_text) or _check_safety_block(code)
     if safety_err:
         return {"status": "blocked", "execution_state": "blocked", "message": safety_err}
 
@@ -339,6 +339,8 @@ def run_tests_isolated(
 ) -> dict[str, Any]:
     """Run pytest or unittest safely on a target file or directory with clean environment."""
     target = Path(target_path)
+    if reason := denial("program_execution", {"path": str(target.resolve())}):
+        return {"status": "blocked", "execution_state": "blocked", "message": reason}
     if not target.exists():
         return {"status": "error", "message": f"Test target not found: {target}"}
 
@@ -392,10 +394,13 @@ def sql_lab_validate(
     query_sql: str = "",
     db_path: str | None = None,
     explain: bool = True,
+    project_preview: bool = False,
 ) -> dict[str, Any]:
     """Execute & validate SQL queries safely in an isolated temporary SQLite DB,
     or read-only (`?mode=ro`) against an existing SQLite database file.
     """
+    if project_preview and db_path:
+        return {"status": "blocked", "message": "Project previews only use an in-memory database."}
     if db_path:
         p = Path(db_path)
         if not p.exists():
@@ -428,15 +433,45 @@ def sql_lab_validate(
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys = ON;")
+        if project_preview:
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA trusted_schema=OFF")
+            conn.execute("PRAGMA max_page_count=512")
+            conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 65536)
+            conn.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 64)
+            conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+            deadline = time.monotonic() + 0.5
+            conn.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
+            permitted = {sqlite3.SQLITE_CREATE_TABLE, sqlite3.SQLITE_CREATE_INDEX, sqlite3.SQLITE_INSERT,
+                         sqlite3.SQLITE_READ, sqlite3.SQLITE_SELECT, sqlite3.SQLITE_TRANSACTION,
+                         sqlite3.SQLITE_REINDEX}
+
+            def authorize(action, arg, detail, database, trigger):
+                if action in permitted or (action == sqlite3.SQLITE_UPDATE and arg == "sqlite_master"):
+                    return sqlite3.SQLITE_OK
+                if action == sqlite3.SQLITE_FUNCTION and detail in {"length", "count", "min", "max", "sum", "avg"}:
+                    return sqlite3.SQLITE_OK
+                return sqlite3.SQLITE_DENY
+
+            conn.set_authorizer(authorize)
         if script:
             conn.executescript(script)
+        if project_preview:
+            conn.set_authorizer(None)
+            integrity = conn.execute("PRAGMA integrity_check(1)").fetchone()[0]
+            if integrity != "ok":
+                return {"status": "error", "message": "SQLite integrity check failed."}
+            conn.execute("PRAGMA query_only=ON")
+            conn.set_authorizer(lambda op, arg, detail, db, trigger:
+                                sqlite3.SQLITE_OK if op == sqlite3.SQLITE_PRAGMA and arg == "foreign_key_check"
+                                else authorize(op, arg, detail, db, trigger))
         fk_issues = [dict(r) for r in conn.execute("PRAGMA foreign_key_check;").fetchall()]
         tables = [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;").fetchall()]
         query_rows: list[dict[str, Any]] = []
         plan: list[dict[str, Any]] = []
         if query_sql:
-            cur = conn.execute(query_sql)
-            if cur.description:
+            cur = None if project_preview else conn.execute(query_sql)
+            if cur is not None and cur.description:
                 query_rows = [dict(r) for r in cur.fetchmany(50)]
             if explain and query_sql.strip().lower().startswith("select"):
                 plan = [dict(r) for r in conn.execute(f"EXPLAIN QUERY PLAN {query_sql}").fetchall()]

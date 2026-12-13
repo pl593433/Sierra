@@ -10,7 +10,7 @@ DENIED = "Financial execution or credential access is unavailable. Use read-only
 
 _FINANCE = re.compile(
     r"\b(?:fyers|zerodha|kite|upstox|angel[ _-]?one|dhan|groww|ibkr|interactive brokers|"
-    r"binance|coinbase|broker(?:age)?|nifty|banknifty|sensex|shares|stocks|"
+    r"binance|coinbase|kraken|bybit|okx|robinhood|webull|metatrader|tradingview|broker(?:age)?|nifty|banknifty|sensex|shares|stocks|"
     r"futures|options? chain|limit order|market order|portfolio|trading|financial)\b"
     r"|(?:शेयर|ट्रेड|ऑर्डर|निफ्टी)", re.I
 )
@@ -29,11 +29,24 @@ _BROKER_TARGET = re.compile(
     r"groww\.in|dhan\.co|angelone\.in|interactivebrokers\.com|binance\.com|coinbase\.com)(?:[/:?#]|$)",
     re.I,
 )
+_BROKER_MUTATION = re.compile(
+    r"\b(?:place|modify|cancel|submit|amend|exit|square_off)_(?:multi_|basket_)?(?:orders?|trades?|positions?)\b"
+    r"|/(?:api/)?(?:v[0-9]+/)?(?:orders/sync|orders/(?:regular|amo|place|modify|cancel))\b",
+    re.I,
+)
+_PROGRAM_EXECUTION = frozenset({"run_code", "run_tests", "perf_benchmark", "bg_prog_task"})
+_BROKER_RUNTIME = re.compile(
+    r"\b(?:fyers[_-]?apiv[23]|fyersmodel|fyersordersocket|kiteconnect|upstox_client|ib_insync|"
+    r"ib_async|alpaca_trade_api|alpaca\.trading|ccxt|metatrader5|pybit|"
+    r"broker|trading)[_. -]+(?:orders?|execution|runner|automation)\b"
+    r"|\b(?:fyers[_-]?apiv[23]|fyersmodel|fyersordersocket|kiteconnect|ib_insync|alpaca_trade_api|ccxt|"
+    r"metatrader5|upstox_client|ib_async|alpaca\.trading|pybit)\b", re.I,
+)
 _ENCODED = re.compile(r"(?<![\w+/=-])[A-Za-z0-9+/_-]{16,2048}={0,2}(?![\w+/=-])")
 _BROKER_SECRET = re.compile(r"\b(?:fyers|zerodha|upstox|binance|ibkr)[\w./ -]{0,30}(?:token|secret|credential|password|api[ _-]?key)", re.I)
 
 _READ_TOOLS = frozenset({
-    "financial_analysis", "financial_history", "financial_statistics", "financial_strategy", "financial_risk", "financial_timeseries", "financial_derivatives", "financial_observations", "financial_calendar", "financial_fundamentals", "financial_validation", "financial_econometrics", "financial_simulation", "financial_microstructure", "quant_math", "quant_models", "quant_registry", "strategy_library", "market_details", "market_briefing", "fred",
+    "trading_intelligence", "financial_analysis", "financial_history", "financial_statistics", "financial_strategy", "financial_risk", "financial_timeseries", "financial_derivatives", "financial_observations", "financial_calendar", "financial_fundamentals", "financial_validation", "financial_econometrics", "financial_simulation", "financial_microstructure", "quant_math", "quant_models", "quant_registry", "strategy_library", "market_details", "market_briefing", "fred",
     "world_bank", "frankfurter", "sec_edgar", "coingecko", "finnhub", "alpha_vantage",
     "knowledge_search", "web_search", "current_time", "recall_memory", "local_data",
     "research_note", "action_history", "background_task", "decision_advisor", "prog_intelligence",
@@ -87,19 +100,34 @@ def _forms(text):
 
 def denial(name, parameters, source="", *, plugin=False):
     """Reject identifiable execution intent and non-allowlisted finance pathways."""
+    if name == "prog_intelligence" and isinstance(parameters, dict):
+        if isinstance(operation := parameters.get("operation"), str) and operation in _PROGRAM_EXECUTION:
+            name = "program_execution"
     tool_name = name.replace("_", " ")
-    if _DIRECT.search(tool_name) or _BROKER_SECRET.search(tool_name):
+    if _DIRECT.search(tool_name) or _BROKER_SECRET.search(tool_name) or _BROKER_MUTATION.search(name):
         return DENIED
+    opaque_execution = name in {"program_execution", "dev_agent", "code_helper", "workflow_run",
+                                "vscode_run_project", "vscode_run_tests", "terminal", "shell"}
     request = " ".join(_forms(source[:12000]))
-    if _DIRECT.search(request) and name not in _READ_TOOLS:
+    if opaque_execution and _BROKER_RUNTIME.search(request):
+        return DENIED
+    if (_DIRECT.search(request) or _BROKER_MUTATION.search(request)) and name not in _READ_TOOLS:
         return DENIED
     if _FINANCE.search(request) and (plugin or name not in _READ_TOOLS):
         return DENIED
     if name not in _READ_TOOLS or plugin:
         for raw in _strings(parameters):
             for text in _forms(raw):
-                if (_DIRECT.search(text) or _BROKER_SECRET.search(text)
+                if (_DIRECT.search(text) or _BROKER_SECRET.search(text) or _BROKER_MUTATION.search(text)
                         or _FINANCE.search(text) and _MUTATION.search(text)
-                        or (plugin or name in _AUTOMATION) and _BROKER_TARGET.search(text)):
+                        or (plugin or name in _AUTOMATION or opaque_execution) and _BROKER_TARGET.search(text)
+                        or opaque_execution and _BROKER_RUNTIME.search(text)):
                     return DENIED
     return None
+
+
+def executable_financial_reason(code, *, args=None, stdin=""):
+    """Apply the same policy at the interpreter boundary before spawning a child."""
+    parts = [code[offset:offset+12_000] for offset in range(0, len(code), 11_500)]
+    return next((reason for part in parts if (reason := denial("program_execution", {"code": part}))),
+                None) or denial("program_execution", {"arguments": args, "stdin": stdin})

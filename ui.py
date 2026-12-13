@@ -3081,7 +3081,10 @@ class MainWindow(QMainWindow):
     _local_alert_sig = pyqtSignal(str, str)
     _log_sig        = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
+    _task_progress_sig = pyqtSignal(object)
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
+    _trading_refresh_sig = pyqtSignal(str)
+    _trading_screen_sig = pyqtSignal(object, object)
     _reconfig_sig   = pyqtSignal()           # trigger setup overlay from any thread
     _cam_upload_sig = pyqtSignal(bool)
     _clipboard_sig  = pyqtSignal(str)        # clipboard text changed (thread-safe)
@@ -3156,6 +3159,11 @@ class MainWindow(QMainWindow):
         workspace.setSpacing(8)
         columns.addLayout(workspace, 1)
         workspace.addWidget(self._build_header())
+        from ui_task_progress import TaskProgressCard
+
+        self._task_progress = TaskProgressCard()
+        self._task_progress_sig.connect(self._task_progress.update_task)
+        workspace.addWidget(self._task_progress)
         self._workspace_pages = QStackedWidget()
         self._dashboard_page = QWidget()
         body = QHBoxLayout(self._dashboard_page)
@@ -3245,6 +3253,8 @@ class MainWindow(QMainWindow):
         self._local_alert_sig.connect(self._show_local_notification)
         self._state_sig.connect(self._apply_state)
         self._content_sig.connect(self._show_content)
+        self._trading_refresh_sig.connect(self._refresh_trading_intelligence)
+        self._trading_screen_sig.connect(self._show_trading_screen)
         self._screen_privacy_clear_sig.connect(self._clear_private_screen_content)
         self._reconfig_sig.connect(self._show_setup)
         self._confirm_sig.connect(self._show_confirm_banner)
@@ -3375,6 +3385,10 @@ class MainWindow(QMainWindow):
 
         enabled = self._header_screen.isChecked()
         access.set_from_dashboard(enabled)
+        self._trading_screen_identity = None
+        if not enabled and self._content_title_lbl.text() == "TRADING SCREEN":
+            self._content_display.clear()
+            self._dismiss_content()
         self._header_screen.setIcon(_dash_icon("screen" if enabled else "screen_off"))
         self._header_screen.setToolTip(
             "Screen sharing ON · visible desktop content may go to Gemini while awake"
@@ -4121,8 +4135,17 @@ class MainWindow(QMainWindow):
             sections.append((button, content, outer.count()))
             content.hide()
             outer.addWidget(content)
+        trading = _dash_button("Trading Intelligence", self._open_trading_intelligence, 32)
+        trading.setFixedWidth(_SECTION_BUTTON_W)
+        trading.setFont(QFont("Courier New", 10))
+        outer.addWidget(trading, alignment=Qt.AlignmentFlag.AlignRight)
         outer.addStretch()
         return panel
+
+    def _open_trading_intelligence(self):
+        if self.on_text_command:
+            threading.Thread(target=self.on_text_command, args=("Trading intelligence",),
+                             kwargs={"manual": True}, daemon=True).start()
 
     def _toggle_log_search(self):
         show = self._log_search.isHidden()
@@ -4390,10 +4413,60 @@ class MainWindow(QMainWindow):
             self._content_display.clear()
             self._telegram_private_panel = False
 
+    def _refresh_trading_intelligence(self, text):
+        if self._content_panel.isVisible() and self._content_title_lbl.text() == "TRADING INTELLIGENCE":
+            scrollbar = self._content_display.verticalScrollBar()
+            previous = scrollbar.value()
+            self._content_display.setPlainText(text)
+            scrollbar.setValue(previous)
+
+    def _show_trading_screen(self, result, ticket):
+        from core.screen_privacy import access
+
+        if not access.permits(ticket):
+            return
+        visual = result["visual"]
+        lines = [visual["source"], result.get("confidence", "visual identity unverified"),
+                 result.get("ocr_status", "OCR status unavailable")]
+        identity = tuple((visual[key] or {}).get("value") for key in ("symbol", "timeframe"))
+        previous = getattr(self, "_trading_screen_identity", None)
+        if all(identity) and previous and previous[0] == ticket and previous[1] != identity:
+            lines.append(f"Chart labels changed · {' / '.join(previous[1])} → {' / '.join(identity)}")
+        if all(identity):
+            self._trading_screen_identity = (ticket, identity)
+        geometry = visual.get("geometry", {})
+        if geometry:
+            lines.append(geometry["status"])
+        for index, panel in enumerate(geometry.get("panels", []), 1):
+            lines.append(f"Panel {index} · {panel['candle_count']} candle candidates · {panel['confidence']} confidence")
+            lines.append(f"  Axes {len(panel['axis_candidates'])} candidates · {panel['axis_prices']} · "
+                         f"horizontal levels {len(panel['horizontal_candidates'])} · "
+                         f"trendlines {len(panel['trendline_candidates'])} · "
+                         f"volume panel candidate {'yes' if panel['volume_panel_candidate'] else 'unverified'}")
+            flags = [key.replace("_candidate", "").replace("_", " ") for key, value in panel["geometry"].items()
+                     if key.endswith("_candidate") and value]
+            if flags:
+                lines.append("  Pixel patterns · " + ", ".join(flags))
+            for label, key in (("Price ticks", "price_tick_labels"), ("Time ticks", "time_tick_labels")):
+                if panel.get(key):
+                    lines.append(f"  {label} · " + ", ".join(panel[key]))
+        for label, key in (("Instrument", "symbol"), ("Timeframe", "timeframe"), ("Chart", "chart_type"),
+                           ("Labelled close", "closed_price")):
+            item = visual[key]
+            lines.append(f"{label} · {item['value']} · OCR {item['ocr_confidence']:.0%}"
+                         if item else f"{label} · unavailable")
+        if visual["indicators"]:
+            lines.append("Indicator labels · " + ", ".join(visual["indicators"]))
+        lines.extend(f"Discrepancy · {row['field']} · screen {row['visual']} · market data {row['structured']}"
+                     for row in result["discrepancies"])
+        lines.append(result["price_comparison_requires"])
+        self._show_content("Trading Screen", "\n".join(lines))
+
     def _show_content(self, title: str, text: str):
         """Slot — runs on Qt main thread. Updates and shows the content panel."""
         import time as _time
-        private = title.startswith(("Telegram Personal", "WhatsApp ·", "X Personal ·"))
+        private = title in {"Trading Intelligence", "Trading Screen", "Trading Validation"} or title.startswith(
+            ("Telegram Personal", "WhatsApp ·", "X Personal ·"))
         if private:
             self._telegram_private_panel = True
         if (private or title.startswith(("RESEARCH", "FILE ANALYSIS", "WORKFLOW"))) and not self.isVisible():
@@ -6464,10 +6537,19 @@ class SierraUI:
         while not self._win._ready:
             time.sleep(0.1)
 
+    def show_task_progress(self, snapshot):
+        self._win._task_progress_sig.emit(snapshot)
+
     def show_content(self, title: str, text: str):
         """Thread-safe: display content in the panel below the HUD."""
-        full_text = title == "Learning" or title.startswith(("RESEARCH", "FILE ANALYSIS", "WORKFLOW", "Telegram Personal", "WhatsApp ·", "X Personal ·"))
+        full_text = title in {"Learning", "Trading Intelligence", "Trading Validation"} or title.startswith(("RESEARCH", "FILE ANALYSIS", "WORKFLOW", "Telegram Personal", "WhatsApp ·", "X Personal ·"))
         self._win._content_sig.emit(title[:48], text if full_text else text[:4000])
+
+    def refresh_trading_intelligence(self, text):
+        self._win._trading_refresh_sig.emit(text)
+
+    def show_trading_screen(self, result, ticket):
+        self._win._trading_screen_sig.emit(result, ticket)
 
     def show_quiz(self, topic: str, questions, grade=None) -> None:
         """Thread-safe: put an interactive quiz on the board.

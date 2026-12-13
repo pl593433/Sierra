@@ -334,7 +334,7 @@ def _save_research_note(query: str, body: str, sources: dict[str, str]) -> str:
     for index, (url, title) in enumerate(sources.items(), 1):
         note += f"{index}. {' '.join(title.split())} — <{url}>\n"
 
-    checkpoint("Saving the note", final=True)
+    checkpoint("Saving the note", final=True, percent=96)
     directory = RESEARCH_DIR
     directory.mkdir(exist_ok=True)
     with NamedTemporaryFile(
@@ -473,7 +473,7 @@ def _compare_document(document: tuple[str, str], web_note: str,
     from core import gemini
 
     name, text = document
-    checkpoint("Comparing the PDF with public sources")
+    checkpoint("Comparing the PDF with public sources", percent=89)
     evidence = "\n".join(
         f"[{index}] {title} — {url}"
         for index, (url, title) in enumerate(sources.items(), 1)
@@ -531,7 +531,7 @@ def _finish_research(query: str, body: str, sources: dict[str, str], player=None
     else:
         video_note = "No relevant public YouTube video was found."
     body += f"\n\n## Video analysis\n\n{video_note}"
-    checkpoint("Reviewing findings")
+    checkpoint("Reviewing findings", percent=82)
     review = _chatgpt_research_review(query, body, sources)
     body += f"\n\n## ChatGPT review\n\n{review}"
     if document:
@@ -552,7 +552,7 @@ def _research(query: str, player=None, document_path: str = "") -> str:
         path = Path(document_path).expanduser()
         if path.suffix.lower() != ".pdf" or not path.is_file():
             return "Please provide an existing PDF for document comparison."
-        checkpoint("Reading the PDF")
+        checkpoint("Reading the PDF", percent=10)
         try:
             text = read_pdf_text(path, max_chars=40000, page_labels=True)
         except Exception:
@@ -561,12 +561,12 @@ def _research(query: str, player=None, document_path: str = "") -> str:
             return "Search failed: The PDF has no readable text. A scanned PDF needs OCR first."
         document = (path.name, text)
         if not query:
-            checkpoint("Identifying the public research topic")
+            checkpoint("Identifying the public research topic", percent=17)
             query = " ".join(_document_topic(text).split())[:180]
             if not query:
                 return "Please provide the public topic to search for alongside this PDF."
 
-    checkpoint("Searching Google")
+    checkpoint("Searching Google", percent=25)
     google_url = "https://www.google.com/search?" + urlencode({"q": query})
     if not _open_research_tab(google_url) and player:
         player.write_log("[Research] The visible Google tab could not be opened.")
@@ -588,7 +588,7 @@ def _research(query: str, player=None, document_path: str = "") -> str:
 
     results = {}
     for search_query in (query, f"{query} official sources research"):
-        checkpoint("Finding additional sources")
+        checkpoint("Finding additional sources", percent=44)
         for result in _ddg_search(search_query, max_results=6):
             url = result.get("url", "")
             if url.startswith(("https://", "http://")):
@@ -603,7 +603,7 @@ def _research(query: str, player=None, document_path: str = "") -> str:
         return f"No results found for: {query}. No research note was saved."
 
     links = list(results)[:8]
-    checkpoint("Reading articles")
+    checkpoint("Reading articles", percent=58)
     response = _run_bounded(
         lambda: gemini.call(
             prompt + "\nRead these public pages before writing:\n" + "\n".join(links),

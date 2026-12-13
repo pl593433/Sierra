@@ -1,0 +1,26 @@
+import io
+import json
+import unittest
+from pathlib import Path
+import app
+
+
+class Contract(unittest.TestCase):
+    def call(self, method, expected, body=None):
+        raw = json.dumps(body).encode()
+        env = {"PATH_INFO": "/api/v1/tasks", "REQUEST_METHOD": method, "CONTENT_TYPE": "application/json",
+               "CONTENT_LENGTH": str(len(raw)), "wsgi.input": io.BytesIO(raw)}
+        status = []
+        result = json.loads(app.application(env, lambda s, h: status.append(s.split()[0]))[0])
+        contract = json.loads(Path("openapi.json").read_text())
+        self.assertIn(expected, contract["paths"][env["PATH_INFO"]][method.lower()]["responses"])
+        self.assertEqual(status, [expected])
+        return result
+
+    def test_round_trip(self):
+        item = self.call("POST", "201", {"title": "Synthetic"})
+        self.assertEqual(item, {"id": item["id"], "title": "Synthetic"})
+        self.assertEqual(self.call("GET", "200")[0], item)
+        self.call("POST", "400", {"title": ""})
+        self.assertEqual(app.db.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+        self.assertEqual(app.db.execute("PRAGMA foreign_key_check").fetchall(), [])

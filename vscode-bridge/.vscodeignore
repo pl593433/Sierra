@@ -1,0 +1,7 @@
+src/**
+tests/**
+tsconfig.json
+.gitignore
+*.vsix
+build-local.py
+

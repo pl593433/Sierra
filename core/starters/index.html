@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Local inbox</title>
+<main>
+<h1>Inbox</h1>
+<p>Keep up to 50 recent tasks in view. Restarting the server clears your list.</p>
+<form id="add"><label>New task <input id="title" maxlength="80" required></label>
+<button id="save">Add</button></form>
+<p id="status" role="status">Loading…</p><ol id="tasks"></ol>
+</main>
+<script src="/client.js"></script>
+</html>

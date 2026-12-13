@@ -1,11 +1,31 @@
 """Bounded session-local work queues with an independent worker per active lane."""
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from itertools import count
 from threading import Condition, Thread
 import time
 from typing import Callable
+
+LONG_JOB_KINDS = frozenset({
+    "asde", "web_search", "workflow_run", "skill_ingestion", "vscode_development", "prog_intelligence",
+})
+
+
+def foreground_progress_title(name, arguments):
+    """Show a progress card only for tools explicitly doing substantial work."""
+    if name == "web_search" and arguments.get("mode") == "research" and not arguments.get("items"):
+        return "Research"
+    if name == "dev_agent":
+        return "Develop project"
+    if name == "prog_intelligence" and isinstance(arguments.get("operation"), str):
+        return {
+            "repo_analyze": "Analyze repository",
+            "run_tests": "Run project tests",
+        }.get(arguments.get("operation"))
+    return None
+
 
 ACTIVE = {"queued", "paused", "running", "cancelling"}
 FAILED_PREFIXES = (
@@ -17,6 +37,19 @@ FAILED_PREFIXES = (
 
 class TaskCancelled(Exception):
     pass
+
+
+class TaskIncomplete(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class TaskProgress:
+    id: int
+    title: str
+    status: str
+    stage: str
+    percent: int
 
 
 @dataclass
@@ -35,25 +68,113 @@ class Job:
     deadline: float | None = None
     budget: float | None = None
     intent: str | None = None
+    percent: int = 0
 
 
 _current_task = ContextVar("sierra_background_checkpoint", default=None)
 
 
-def checkpoint(stage: str, *, final: bool = False) -> None:
+_progress_range = ContextVar("sierra_background_progress_range", default=(0, 100))
+
+
+@contextmanager
+def progress_span(start, end):
+    low, high = _progress_range.get()
+    width = high - low
+    token = _progress_range.set((low + width * start / 100, low + width * end / 100))
+    try:
+        yield
+    finally:
+        _progress_range.reset(token)
+
+
+def checkpoint(stage: str, *, final: bool = False, percent: int | None = None) -> None:
     update = _current_task.get()
     if update:
-        update(stage, final)
+        if percent is not None:
+            low, high = _progress_range.get()
+            percent = round(low + (high - low) * max(0, min(100, percent)) / 100)
+        update(stage, final, percent)
+
+
+def _completion(result):
+    if isinstance(result, dict):
+        status = result.get("status", result.get("stage"))
+        if status in ("error", "failed", "denied", "unavailable"):
+            return "failed"
+        if status in ("blocked", "partial", "pending", "paused", "confirmation_pending", "awaiting_confirmation"):
+            return "incomplete"
+        if status == "cancelled":
+            return status
+        if status in ("queued", "running") or result.get("task_id") and status != "done":
+            return "delegated"
+        result = result.get("message") or result.get("result") or ("Done" if status == "ok" else "")
+    if not result or isinstance(result, str) and result.startswith(
+        FAILED_PREFIXES + ("Could not", "Failed", "Access denied", "Permission denied", "Unknown tool", "No recent folder")
+    ):
+        return "failed"
+    if isinstance(result, str):
+        if "[CONFIRMATION_PENDING]" in result:
+            return "incomplete"
+        if result.startswith("Task ") and " queued:" in result:
+            return "delegated"
+    return "done"
 
 
 class BackgroundTasks:
-    def __init__(self, notify: Callable[[Job], None]):
+    def __init__(self, notify: Callable[[Job], None], observe=None, progress=None, *, progress_kinds=None):
         self._notify = notify
+        self._observe = observe
+        self._progress_observer = progress
+        self._progress_kinds = progress_kinds
         self._condition = Condition()
         self._ids = count(1)
         self._jobs = {}
         self._queued = {}
         self._workers = set()
+
+    def _publish(self, job):
+        if self._progress_observer is not None:
+            try:
+                self._progress_observer(TaskProgress(job.id, job.title, job.status, job.stage, job.percent))
+            except Exception:
+                pass  # A closed UI must not affect a running task.
+
+    def _changed(self, job):
+        if self._reports_progress(job):
+            self._publish(job)
+        if self._observe is not None:
+            try:
+                self._observe(job.id, "failed" if job.status == "incomplete" else job.status,
+                              job.priority, job.dependencies)
+            except Exception:
+                # Awareness is optional. Never change job state or execution on observer failure.
+                pass
+
+    def _reports_progress(self, job):
+        return (job.kind == "foreground" or self._progress_kinds is None
+                or job.kind in self._progress_kinds)
+
+    @contextmanager
+    def track(self, title):
+        """Report a foreground tool with the same checkpoints as queued work."""
+        with self._condition:
+            job = Job(next(self._ids), "foreground", title, status="running", stage="Starting", percent=1)
+            self._publish(job)
+
+        def finish(result):
+            with self._condition:
+                if job.status == "running":
+                    self._finish_progress(job, _completion(result))
+
+        token = _current_task.set(lambda stage, final, percent: self._progress(job, stage, final, percent))
+        try:
+            yield finish
+        finally:
+            _current_task.reset(token)
+            with self._condition:
+                if job.status == "running":
+                    self._finish_progress(job, "failed")
 
     def is_busy(self):
         with self._condition:
@@ -82,11 +203,18 @@ class BackgroundTasks:
                       dependencies=tuple(dependencies), budget=timeout, intent=intent)
             self._jobs[job.id] = job
             self._queued[job.id] = work
+            self._changed(job)
             if lane not in self._workers:
                 self._workers.add(lane)
                 Thread(target=self._run, args=(lane,), name=f"SierraBackground-{lane}", daemon=True).start()
             self._condition.notify_all()
             return f"Task {job.id} queued: {title}. Sierra can take another command."
+
+    def task_state(self, task_id):
+        """Return a task's current state without exposing its work or result."""
+        with self._condition:
+            job = self._jobs.get(task_id)
+            return job.status if job is not None else None
 
     def command(self, action, task_id=None, *, lane=None):
         with self._condition:
@@ -124,6 +252,7 @@ class BackgroundTasks:
                     job.status, job.stage = "cancelling", "Stopping at the next safe checkpoint"
             else:
                 return "Use status, list, cancel, pause, or resume."
+            self._changed(job)
             self._condition.notify_all()
             return self._describe(job)
 
@@ -148,6 +277,7 @@ class BackgroundTasks:
                 if any(status not in ACTIVE and status != "done" for status in dependencies):
                     job.status, job.stage = "cancelled", "A dependency did not complete"
                     self._queued.pop(job.id, None)
+                    self._changed(job)
                     self._condition.notify_all()
                 elif any(status in ACTIVE for status in dependencies):
                     continue
@@ -157,7 +287,8 @@ class BackgroundTasks:
                     future.append(job.ready_at)
             if ready:
                 job = min(ready, key=lambda item: (-item.priority, item.id))
-                job.status, job.stage = "running", "Starting"
+                job.status, job.stage, job.percent = "running", "Starting", 1
+                self._changed(job)
                 if job.budget is not None:
                     job.deadline = now + job.budget
                 return job, self._queued.pop(job.id)
@@ -171,10 +302,14 @@ class BackgroundTasks:
                 job, work = self._take(lane)
             if job is None:
                 return
-            token = _current_task.set(lambda stage, final: self._progress(job, stage, final))
+            token = _current_task.set(lambda stage, final, percent: self._progress(job, stage, final, percent))
             try:
                 result = work()
-                status = "failed" if result.startswith(FAILED_PREFIXES) else "done"
+                status = _completion(result)
+                if status == "delegated":
+                    status = "incomplete"
+            except TaskIncomplete as exc:
+                result, status = str(exc), "incomplete"
             except TaskCancelled:
                 result, status = "", "cancelled"
             except TimeoutError:
@@ -186,20 +321,38 @@ class BackgroundTasks:
             with self._condition:
                 if job.status == "cancelling":
                     result, status = "", "cancelled"
-                job.status, job.result = status, result
-                job.stage = {"done": "Finished", "failed": "Could not complete",
-                             "cancelled": "Cancelled"}[status]
+                job.result = result
+                self._finish_progress(job, status, notify_awareness=True)
                 self._condition.notify_all()
             try:
                 self._notify(job)
             except Exception:
                 print(f"[Background] Could not notify about task {job.id}.")
 
-    def _progress(self, job, stage, final):
+    def _finish_progress(self, job, status, *, notify_awareness=False):
+        job.status = status
+        job.stage = {"done": "Finished", "failed": "Could not complete",
+                     "cancelled": "Cancelled", "incomplete": "Waiting for action or incomplete",
+                     "delegated": "Queued as a background task"}[status]
+        if status == "done":
+            job.percent = 100
+        if notify_awareness:
+            self._changed(job)
+        else:
+            self._publish(job)
+
+    def _progress(self, job, stage, final, percent):
         with self._condition:
+            if job.status not in ACTIVE:
+                return
             if job.status == "cancelling":
                 raise TaskCancelled()
             if job.deadline is not None and time.monotonic() >= job.deadline and not job.committing:
                 raise TimeoutError()
+            old = (job.stage, job.percent)
             job.stage = stage
             job.committing = job.committing or final
+            if percent is not None:
+                job.percent = max(job.percent, min(99, percent))
+            if (job.stage, job.percent) != old and self._reports_progress(job):
+                self._publish(job)

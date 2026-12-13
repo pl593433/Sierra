@@ -64,6 +64,8 @@ _OPERATIONS = (
     "perf_benchmark",
     "prog_learn",
     "bg_prog_task",
+    "vscode",
+    "skills",
 )
 
 _BG_RUNNER: BackgroundTasks | None = None
@@ -100,6 +102,12 @@ def _parse_params(params_json: str | None) -> dict[str, Any]:
 def prog_intelligence(parameters: dict[str, Any]) -> dict[str, Any]:
     """Dispatch Sierra's deterministic programming & software engineering tools."""
     op = (parameters.get("operation") or "").strip()
+    if op == "vscode":
+        from core.vscode_actions import from_programming
+        return from_programming(parameters, background=_get_bg_runner())
+    if op == "skills":
+        from core.skill_actions import from_programming
+        return from_programming(parameters, background=_get_bg_runner())
     language = parameters.get("language") or ""
     library = parameters.get("library") or ""
     symbol = parameters.get("symbol") or ""
@@ -280,7 +288,8 @@ TOOL = {
         "run_code (isolated Python/C/C++/JS/Swift/Bash runner with clang sanitizers; honestly marks missing compilers), "
         "debug_error (traceback/compiler root-cause diagnostics), run_tests (pytest/unittest), "
         "sql_lab (isolated SQLite schema/query/EXPLAIN validation or ?mode=ro), security_audit, "
-        "perf_benchmark, prog_learn (verified lessons), bg_prog_task (background tests/indexing)."
+        "perf_benchmark, prog_learn (verified lessons), bg_prog_task (background tests/indexing). "
+        "For explicit VS Code or SDIE reference requests use vscode or skills with params_json.subaction."
     ),
     "parameters": {
         "type": "OBJECT",

@@ -146,7 +146,8 @@ def _detect_intent(description: str, file_path: str, code: str) -> str:
         return "explain"
     return "write"
 
-def _write(description: str, language: str, output_path: str, player=None) -> tuple[str, Path]:
+def _write(description: str, language: str, output_path: str, player=None, *,
+           project_name: str = "", new_project: bool = False) -> tuple[str, Path]:
     lang  = language or "python"
     model = _get_gemini()
 
@@ -165,8 +166,19 @@ Code:"""
 
     response = model.generate_content(prompt)
     code     = _clean_code(response.text)
-    path     = _resolve_save_path(output_path, lang)
-    _save_file(path, code)
+    path = _resolve_save_path(output_path, lang)
+    if new_project or project_name or not Path(output_path).is_absolute():
+        from core.local_data import create_project_directory
+
+        filename = path.name
+        if filename in {"", ".", ".."}:
+            raise ValueError("Supply a valid output filename.")
+        suggested_name = path.stem if output_path else " ".join(re.findall(r"[\w-]+", description)[:6])[:48]
+        directory = create_project_directory(project_name or suggested_name.strip() or "Sierra Code")
+        path = directory / filename
+    result = _save_file(path, code)
+    if not result.startswith("Saved to:"):
+        raise OSError(result)
     return code, path
 
 
@@ -228,7 +240,7 @@ def _run_file(path: Path, args: list, timeout: int) -> str:
         return f"Execution error: {e}"
 
 
-def _build(description, language, output_path, args, timeout, speak=None, player=None) -> str:
+def _build(description, language, output_path, args, timeout, speak=None, player=None, *, project_name="") -> str:
     if not description:
         return "Please describe what you want me to build, sir."
 
@@ -238,7 +250,7 @@ def _build(description, language, output_path, args, timeout, speak=None, player
     lang = language or "python"
 
     try:
-        code, path = _write(description, lang, output_path, player)
+        code, path = _write(description, lang, output_path, player, project_name=project_name, new_project=True)
         print(f"[Code] ✅ Written: {path}")
     except Exception as e:
         msg = f"Could not write initial code: {e}"
@@ -281,13 +293,13 @@ def _build(description, language, output_path, args, timeout, speak=None, player
     if speak: speak(msg)
     return f"{msg}\n\nLast code saved to: {path}"
 
-def _write_action(description, language, output_path, player) -> str:
+def _write_action(description, language, output_path, player, *, project_name="") -> str:
     if not description:
         return "Please describe what you want me to write, sir."
     if player:
         player.write_log("[Code] Writing code...")
     try:
-        code, path = _write(description, language, output_path, player)
+        code, path = _write(description, language, output_path, player, project_name=project_name)
         print(f"[Code] ✅ Written: {path}")
         return f"Code written. Saved to: {path}\n\nPreview:\n{_preview(code)}"
     except Exception as e:
@@ -561,7 +573,8 @@ def code_helper(
         action      : write | edit | explain | run | build | screen_debug | optimize | auto
         description : What the code should do / what change to make / what problem to analyze
         language    : Programming language (default: python)
-        output_path : Where to save — user specifies full path or filename
+        output_path : Output filename or an explicit destination for a standalone write
+        project_name: Name of a new project in Sierra Data/Projects
         file_path   : Path to existing file (edit / explain / run / build / optimize)
         code        : Raw code string (explain/optimize without a file)
         args        : CLI argument list for run/build
@@ -572,6 +585,7 @@ def code_helper(
     description = p.get("description", "").strip()
     language    = p.get("language", "python").strip()
     output_path = p.get("output_path", "").strip()
+    project_name = p.get("project_name", "").strip()
     file_path   = p.get("file_path", "").strip()
     code        = p.get("code", "").strip()
     args        = p.get("args", [])
@@ -582,7 +596,7 @@ def code_helper(
         print(f"[Code] 🤖 Auto-detected: {action}")
 
     if action == "write":
-        return _write_action(description, language, output_path, player)
+        return _write_action(description, language, output_path, player, project_name=project_name)
 
     elif action == "edit":
         return _edit_action(
@@ -598,7 +612,7 @@ def code_helper(
         return _run_action(file_path, args, timeout, player)
 
     elif action == "build":
-        return _build(description, language, output_path, args, timeout, speak, player)
+        return _build(description, language, output_path, args, timeout, speak, player, project_name=project_name)
 
     elif action == "optimize":
         return _optimize_action(file_path, code, language, output_path, player)
@@ -628,6 +642,10 @@ TOOL = {
             "language": {
                 "type": "STRING",
                 "description": "Programming language (default: python)"
+            },
+            "project_name": {
+                "type": "STRING",
+                "description": "Project name for new builds or generated files in Sierra Data/Projects"
             },
             "output_path": {
                 "type": "STRING",

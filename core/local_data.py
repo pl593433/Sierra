@@ -15,6 +15,35 @@ DOWNLOADS_DIR = DATA_DIR / "Downloads"
 HISTORY_FILE = DATA_DIR / "Conversations" / "history.sqlite3"
 
 
+def projects_directory() -> Path:
+    return DATA_DIR / "Projects"
+
+
+def create_project_directory(name: str) -> Path:
+    """Reserve a fresh, named directory for a locally created project."""
+    name = name.strip() if isinstance(name, str) else ""
+    if (not name or name in {".", ".."} or name.endswith(".") or len(name.encode("utf-8")) > 200
+            or any(character in '<>:"/\\|?*' or ord(character) < 32 for character in name)):
+        raise ValueError("Choose a project name without path separators or special filename characters.")
+
+    root = projects_directory()
+    DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if DATA_DIR.is_symlink():
+        raise ValueError("Sierra Data must be a local directory.")
+    root.mkdir(mode=0o700, exist_ok=True)
+    if root.is_symlink():
+        raise ValueError("The Sierra Data Projects folder must be a local directory.")
+    root = root.resolve(strict=True)
+    for index in range(1, 1001):
+        candidate = root / (name if index == 1 else f"{name}-{index}")
+        try:
+            candidate.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        return candidate
+    raise FileExistsError("Too many projects share that name. Choose a different project name.")
+
+
 def prepare(project: Path) -> None:
     DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     for directory in (MEMORY_FILE.parent, RESEARCH_DIR, MY_FILES, DOWNLOADS_DIR, HISTORY_FILE.parent):

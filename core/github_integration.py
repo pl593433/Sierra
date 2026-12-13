@@ -1,6 +1,7 @@
 """Authenticated, read-only access to the GitHub REST API."""
 
 from getpass import getpass
+import json
 
 import requests
 
@@ -11,43 +12,63 @@ API = "https://api.github.com"
 
 
 class GitHubError(RuntimeError):
-    pass
+    def __init__(self, message, *, status=None):
+        super().__init__(message)
+        self.status = status
 
 
-def fetch(path, *, token=None, params=None):
-    try:
-        token = get_token(ACCOUNT) if token is None else token
-    except Exception:
-        raise GitHubError("Could not access the system credential vault.") from None
-    if not token:
-        raise GitHubError("GitHub is not connected. Run Connect_GitHub.command.")
+def fetch(path, *, token=None, params=None, anonymous=False, max_bytes=None):
+    headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2026-03-10"}
+    if not anonymous:
+        try:
+            token = get_token(ACCOUNT) if token is None else token
+        except Exception:
+            raise GitHubError("Could not access the system credential vault.") from None
+        if not token:
+            raise GitHubError("GitHub is not connected. Run Connect_GitHub.command.")
+        headers["Authorization"] = f"Bearer {token}"
+    options = {"stream": True} if max_bytes is not None else {}
     try:
         response = requests.get(
             API + path, params=params, timeout=(4, 12), allow_redirects=False,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2026-03-10",
-            },
+            headers=headers, **options,
         )
     except requests.RequestException:
         raise GitHubError("Could not reach GitHub. Check the connection and retry.") from None
+    try:
+        return _response_json(response, max_bytes)
+    finally:
+        if max_bytes is not None:
+            response.close()
+
+
+def _response_json(response, max_bytes):
     if response.status_code == 429 or (
         response.status_code == 403 and (
             response.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in response.headers
         )
     ):
-        raise GitHubError("GitHub rate limited the request. Try again later.")
+        raise GitHubError("GitHub rate limited the request. Try again later.", status=429)
     if response.status_code == 401:
         raise GitHubError("GitHub rejected the token. Reconnect with a valid token.")
     if response.status_code in (403, 404):
-        raise GitHubError("GitHub denied access or could not find this resource. Check the name and token permissions.")
+        raise GitHubError("GitHub denied access or could not find this resource. Check the name and token permissions.",
+                          status=response.status_code)
     if response.status_code != 200:
-        raise GitHubError(f"GitHub returned HTTP {response.status_code}.")
+        raise GitHubError(f"GitHub returned HTTP {response.status_code}.", status=response.status_code)
     try:
+        if max_bytes is not None:
+            buffer = bytearray()
+            for chunk in response.iter_content(chunk_size=32_768):
+                buffer.extend(chunk)
+                if len(buffer) > max_bytes:
+                    raise GitHubError("GitHub response exceeds the download limit.")
+            return json.loads(buffer)
         return response.json()
     except ValueError:
         raise GitHubError("GitHub returned an unreadable response.") from None
+    except requests.RequestException:
+        raise GitHubError("Could not reach GitHub. Check the connection and retry.") from None
 
 
 def main():

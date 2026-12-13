@@ -362,7 +362,7 @@ def _live_call(contents, config, timeout_ms: int, key: str):
 
 
 def call(contents, tier: str = FAST, config=None,
-         timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = ""):
+         timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = "", *, text_only=False, max_attempts=None):
     """Run one generation, walking the ladder until one answers.
 
     Returns the SDK's own response object, so callers that need more than the
@@ -379,6 +379,8 @@ def call(contents, tier: str = FAST, config=None,
     ladder = _LADDERS.get(tier)
     if ladder is None:
         ladder = (tier,) + tuple(m for m in _LADDERS[SMART] if m != tier)
+    if text_only:
+        ladder = tuple(model for model in ladder if model != LIVE)
 
     resolved_key = key or api_key()
     if not resolved_key:
@@ -387,6 +389,8 @@ def call(contents, tier: str = FAST, config=None,
 
     cl = None
     tried = [m for m in ladder if not _cooling(m)] or list(ladder)
+    if max_attempts is not None:
+        tried = tried[:max_attempts]
     for model in tried:
         try:
             if model == LIVE:

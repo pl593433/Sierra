@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import re
 from urllib.parse import urljoin, urlsplit
 
-from core.financial_policy import DENIED
+from core.financial_policy import DENIED, denial
 
 # Raw macOS input is intentionally constrained. Browsers get their own verified
 # page path, and native apps without an approved bundle ID require manual input.
@@ -59,6 +59,8 @@ def browser_control_reason(snapshot):
     reason = browser_input_reason(url, label)
     if reason:
         return reason
+    if denial("browser_control", {"control": label, "form": snapshot.get("form", [])}):
+        return DENIED
     for key in ("href", "destination"):
         raw = snapshot.get(key)
         if not raw:
@@ -150,6 +152,8 @@ def _verify_mac_control(pid, bundle, point):
         root = ax.AXUIElementCreateApplication(pid)
         node = attr(root, "AXFocusedUIElement")
         if node is None:
+            if bundle.casefold() in {"com.microsoft.vscode", "com.apple.dt.xcode"}:
+                raise RuntimeError(_UNVERIFIED)
             return
     status, owner = ax.AXUIElementGetPid(node, None)
     if status != ax.kAXErrorSuccess or owner != pid:

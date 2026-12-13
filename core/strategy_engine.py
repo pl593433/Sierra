@@ -309,10 +309,10 @@ def cluster_sr_levels(
     return out
 
 
-def detect_market_regime(bars: BarSeries, lookback: int = 14) -> dict[str, Any]:
+def detect_market_regime(bars: BarSeries, lookback: int = 14, *, indicators=None) -> dict[str, Any]:
     """Classify current market regime causally using descriptive_regime + ADX/squeeze."""
     n = len(bars)
-    ind = compute_indicators(bars, lookback=lookback)
+    ind = compute_indicators(bars, lookback=lookback) if indicators is None else indicators
     atr = float(ind["atr_wilder"][-1]) if math.isfinite(ind["atr_wilder"][-1]) else float(np.mean(bars.highs - bars.lows))
     adx = float(ind["adx_wilder"][-1]) if math.isfinite(ind["adx_wilder"][-1]) else None
     bb_u, bb_l = ind["bollinger_upper"][-1], ind["bollinger_lower"][-1]
