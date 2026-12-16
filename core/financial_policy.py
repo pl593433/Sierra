@@ -46,7 +46,7 @@ _ENCODED = re.compile(r"(?<![\w+/=-])[A-Za-z0-9+/_-]{16,2048}={0,2}(?![\w+/=-])"
 _BROKER_SECRET = re.compile(r"\b(?:fyers|zerodha|upstox|binance|ibkr)[\w./ -]{0,30}(?:token|secret|credential|password|api[ _-]?key)", re.I)
 
 _READ_TOOLS = frozenset({
-    "trading_intelligence", "financial_analysis", "financial_history", "financial_statistics", "financial_strategy", "financial_risk", "financial_timeseries", "financial_derivatives", "financial_observations", "financial_calendar", "financial_fundamentals", "financial_validation", "financial_econometrics", "financial_simulation", "financial_microstructure", "quant_math", "quant_models", "quant_registry", "strategy_library", "market_details", "market_briefing", "fred",
+    "trading_intelligence", "trading_context", "financial_analysis", "financial_history", "financial_statistics", "financial_strategy", "financial_risk", "financial_timeseries", "financial_derivatives", "financial_observations", "financial_calendar", "financial_fundamentals", "financial_validation", "financial_econometrics", "financial_simulation", "financial_microstructure", "quant_math", "quant_models", "quant_registry", "strategy_library", "market_details", "market_briefing", "fred",
     "world_bank", "frankfurter", "sec_edgar", "coingecko", "finnhub", "alpha_vantage",
     "knowledge_search", "web_search", "current_time", "recall_memory", "local_data",
     "research_note", "action_history", "background_task", "decision_advisor", "prog_intelligence",

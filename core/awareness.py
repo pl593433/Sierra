@@ -202,6 +202,30 @@ class Awareness:
         self._project = ""
         self._last_source = ""
         self._inventory = set()
+        self._trading_context = {}
+
+    def observe_trading_context(self, summary):
+        """Record bounded derived trading context labels (no screenshots or secrets)."""
+        if not isinstance(summary, dict):
+            return
+        with self._lock:
+            if not self.enabled:
+                return
+            open_pos = [p for p in (summary.get("positions") or []) if p.get("is_open")]
+            charts = summary.get("charts") or []
+            self._trading_context = {
+                "open_positions": len(open_pos),
+                "instruments": [p.get("instrument") for p in open_pos if p.get("instrument")][:6],
+                "trailing_sl": any(p.get("sl_trail_mode") is not None for p in open_pos),
+                "visible_charts": len(charts),
+                "ambiguous_charts": sum(1 for c in charts if c.get("identity_status") in {"unknown", "ambiguous"}),
+                "freshness": summary.get("overall_freshness", "unknown"),
+            }
+            if open_pos:
+                names = ", ".join(self._trading_context["instruments"]) or "active trade"
+                self._put("contextual", f"open_position:{names}", "trading context", "Active trading position tracked.", scope=self._project, ttl=TTL)
+            if self._trading_context["ambiguous_charts"] > 0:
+                self._put("uncertainty", "chart identity ambiguous", "trading visual", "One or more visible charts lack verified instrument identity.", scope=self._project, observed=False)
 
     @property
     def enabled(self):
@@ -465,6 +489,13 @@ class Awareness:
                     hints.append("Allow for mixed feelings and avoid reducing the response to one mood.")
             if topic and topic.value == "trading":
                 hints.append("Keep financial analysis concise and professional. Distinguish estimates from verified results.")
+            if self._trading_context.get("open_positions"):
+                insts = ", ".join(self._trading_context.get("instruments") or [])
+                hints.append(f"Active open position tracked ({insts or 'reported'}); do not ask whether the trade was entered.")
+            if self._trading_context.get("trailing_sl"):
+                hints.append("Trailing stop-loss updates keep the position open; never treat SL trailing as trade closure or guaranteed profit.")
+            if self._trading_context.get("ambiguous_charts"):
+                hints.append("A visible chart has unverified identity; avoid assuming an option chart is an index.")
             if preference and preference.value == "brief":
                 hints.append("Keep the response brief.")
             elif preference and preference.value == "detailed":

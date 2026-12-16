@@ -739,8 +739,10 @@ class SierraLive:
         self._is_speaking         = False
         self._speaking_lock       = threading.Lock()
         from core.awareness import Awareness
+        from actions.trading_context import get_trading_context_engine
 
         self._awareness = Awareness()
+        self._trading_context = get_trading_context_engine()
         self._background = BackgroundTasks(self._background_finished, observe=self._awareness.observe_task,
                                            progress=getattr(self.ui, "show_task_progress", None), progress_kinds=LONG_JOB_KINDS)
         prog_intelligence.bind_background_runner(self._background)
@@ -760,6 +762,9 @@ class SierraLive:
         self._vision_busy          = False   # True while a vision capture/inject cycle is in flight
         self._screen_send_tasks = {}
         self._screen_watch_last_error = ""
+        self._visual_queue         = None    # Bounded async queue (maxsize=1) decoupling 5s capture from OCR/analysis
+        self._last_captured_screen = None    # (image_bytes, mime_type, generation, monotonic_ts)
+        self._visual_stats         = {"captured": 0, "dropped": 0, "lag_events": 0, "last_capture_at": 0.0, "last_interval_s": 0.0}
         self._interrupted          = False   # True while draining audio after user interrupt
         self._playback_generation = 0
         # Transcript-driven mouth shapes for the avatar. Fed from the receive
@@ -985,8 +990,16 @@ class SierraLive:
                     await self._show_vscode_command(command, user_text, voice="offline")
                     return
                 self._observe_awareness_message(user_text, "offline speech")
+                trading_res = await asyncio.to_thread(self._observe_trading_message, user_text)
+                if trading_res and trading_res.get("event_detected") and trading_res.get("reply"):
+                    reply = trading_res["reply"]
+                    self.ui.write_log(f"Sierra: {reply}")
+                    local_data.record("Sierra", reply)
+                    await asyncio.to_thread(self._speak_offline, reply)
+                    return
                 learning.observe(user_text)
                 reply = await asyncio.to_thread(self._offline_agent.execute_text_command, user_text)
+                reply, _, _ = await asyncio.to_thread(self._validate_and_fix_trading_reply, reply)
                 self.ui.write_log(f"Sierra: {reply}")
                 local_data.record("Sierra", reply)
                 if reply:
@@ -1399,6 +1412,22 @@ class SierraLive:
         if pending and not screen_access.permits(pending[-1]):
             self._pending_vision = None
             self._vision_busy = False
+        last = getattr(self, "_last_captured_screen", None)
+        if last and not screen_access.permits(last[2]):
+            self._last_captured_screen = None
+        vq = getattr(self, "_visual_queue", None)
+        if vq is not None:
+            while not vq.empty():
+                try:
+                    vq.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+        tctx = getattr(self, "_trading_context", None)
+        if tctx is not None:
+            try:
+                tctx.invalidate_visual_cache()
+            except Exception:
+                pass
         for task, generation in self._screen_send_tasks.items():
             if not screen_access.permits(generation):
                 task.cancel()
@@ -1548,6 +1577,114 @@ class SierraLive:
         if engine is not None:
             engine.observe_message(text, source)
 
+    def _observe_trading_message(self, text):
+        tctx = getattr(self, "_trading_context", None)
+        if tctx is None:
+            return None
+        try:
+            res = tctx.observe_conversation(text)
+            engine = getattr(self, "_awareness", None)
+            if engine is not None and res.get("event_detected"):
+                ctx = tctx.build_fused_context(check_broker=False)
+                engine.observe_trading_context(ctx)
+            return res
+        except Exception:
+            return None
+
+    def _observe_trading_screen(self, image_bytes, ticket, *, force_deep: bool = False):
+        tctx = getattr(self, "_trading_context", None)
+        if tctx is None or not screen_access.permits(ticket):
+            return None
+        try:
+            res = tctx.observe_screen_frame(image_bytes, ticket=ticket, fast_path=True, force_deep=force_deep)
+            mode = res.get("processing_mode")
+            engine = getattr(self, "_awareness", None)
+            if mode == "unchanged":
+                return {**res, "notices": []}
+            cycle = tctx.observe_continuous_cycle(check_broker=False)
+            if not screen_access.permits(ticket):
+                return None
+            if engine is not None:
+                engine.observe_trading_context(cycle.get("context") or {
+                    "charts": (res.get("registry") or {}).get("charts") or [],
+                    "positions": tctx.positions.dump_snapshot(),
+                    "overall_freshness": "visual_only",
+                })
+            return {**res, "notices": cycle.get("notices") or []}
+        except Exception:
+            return None
+
+    def _enqueue_visual_frame(self, image_bytes, generation, *, force_deep: bool = False):
+        vq = getattr(self, "_visual_queue", None)
+        if vq is None or not screen_access.permits(generation):
+            return False
+        if vq.full():
+            try:
+                vq.get_nowait()
+                if hasattr(self, "_visual_stats"):
+                    self._visual_stats["dropped"] += 1
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            vq.put_nowait((image_bytes, generation, time.monotonic(), force_deep))
+            return True
+        except asyncio.QueueFull:
+            return False
+
+    def _observe_trading_report(self, report):
+        tctx = getattr(self, "_trading_context", None)
+        if tctx is None or not isinstance(report, dict):
+            return []
+        try:
+            tctx.observe_market_data(report=report)
+            cycle = tctx.observe_continuous_cycle(check_broker=False)
+            engine = getattr(self, "_awareness", None)
+            if engine is not None:
+                engine.observe_trading_context(cycle.get("context"))
+            return cycle.get("notices") or []
+        except Exception:
+            return []
+
+    def _trading_prompt_context(self):
+        tctx = getattr(self, "_trading_context", None)
+        if tctx is None:
+            return ""
+        try:
+            return tctx.prompt_context_summary()
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _is_clear_trading_lifecycle_turn(user_text, trading_res):
+        if not (trading_res and trading_res.get("event_detected") and trading_res.get("reply")):
+            return False
+        ev = trading_res.get("event") or {}
+        if ev.get("event_type") == "ENTRY_PLANNED":
+            return False
+        raw = str(user_text or "").strip()
+        if not raw or raw.endswith("?"):
+            return False
+        return len(raw.split()) <= 12
+
+    def _validate_and_fix_trading_reply(self, reply_text):
+        reply = str(reply_text or "")
+        tctx = getattr(self, "_trading_context", None)
+        if tctx is None or not reply.strip():
+            return reply, False, []
+        try:
+            ctx = tctx._last_context or tctx.build_fused_context(check_broker=False)
+            if not (ctx.get("charts") or ctx.get("open_positions_count") or ctx.get("recent_events")):
+                return reply, False, []
+            val = tctx.validate_reply(reply)
+            if not val.get("valid") and val.get("safe_fallback_response"):
+                codes = [v.get("code", "unknown") for v in (val.get("violations") or [])]
+                tctx.memory.record_correction(f"Validated reply guard triggered ({', '.join(codes)})")
+                tctx.persist()
+                return val["safe_fallback_response"], True, val.get("violations") or []
+            return reply, False, []
+        except Exception:
+            return reply, False, []
+
     def _observe_awareness_service(self, state):
         engine = getattr(self, "_awareness", None)
         if engine is not None:
@@ -1675,6 +1812,9 @@ class SierraLive:
         self._last_user_speech = time.monotonic()
         if manual:
             self._observe_awareness_message(text, "typed user message")
+            trading_res = self._observe_trading_message(text)
+        else:
+            trading_res = None
         if hasattr(self, "_proactive"):
             self._proactive.record_user_engaged()
             self._spontaneous_replied = True
@@ -1701,6 +1841,14 @@ class SierraLive:
             asyncio.run_coroutine_threadsafe(self._open_x_direct(x_page), self._loop)
             return
         if self.session:
+            if manual and self._is_clear_trading_lifecycle_turn(text, trading_res):
+                reply = trading_res["reply"]
+                self.ui.write_log(f"You: {text}")
+                self.ui.write_log(f"{self._asst_name}: {reply}")
+                local_data.record("Sierra", reply)
+                if hasattr(self, "_market_speech"):
+                    self._loop.call_soon_threadsafe(self._market_speech.put_nowait, reply)
+                return
             with self._tool_results_lock:
                 self._turn_tool_results.clear()
             asyncio.run_coroutine_threadsafe(
@@ -1714,7 +1862,11 @@ class SierraLive:
                 try:
                     self.ui.set_state("THINKING")
                     self.ui.write_log(f"User: {text}")
-                    reply = self._offline_agent.execute_text_command(text)
+                    if trading_res and trading_res.get("event_detected") and trading_res.get("reply"):
+                        reply = trading_res["reply"]
+                    else:
+                        reply = self._offline_agent.execute_text_command(text)
+                        reply, _, _ = self._validate_and_fix_trading_reply(reply)
                     self.ui.write_log(f"Sierra: {reply}")
                     local_data.record("Sierra", reply)
                     self.ui.set_state("LISTENING" if self._awake else "SLEEPING")
@@ -1861,6 +2013,8 @@ class SierraLive:
         engine = getattr(self, "_awareness", None)
         if engine is not None and (hint := engine.delivery_hint()):
             parts.append({"text": "[SIERRA DELIVERY GUIDANCE] " + hint})
+        if trading_ctx := self._trading_prompt_context():
+            parts.append({"text": trading_ctx})
         if lessons:
             parts.append({"text": "[SIERRA LOCAL LEARNING DATA]\n" +
                           json.dumps(lessons, ensure_ascii=False)})
@@ -2129,6 +2283,15 @@ class SierraLive:
             "State pending strategy conditions and the candle timestamp. Distinguish closed bars, quote snapshots, "
             "historical estimates and hypothetical inputs. Explain uncertainty and leave decisions to the user."
         )
+        parts.append(
+            "For ongoing trading situational awareness, open/reported positions, trailing stop-loss updates, "
+            "multi-chart instrument identification (index vs call/put option premium), or spatial chart references, "
+            "use trading_context. Never treat a trailing stop-loss update as trade closure or guaranteed profit, "
+            "never treat unrealized P&L as realized, never confuse option premium charts with index charts, and "
+            "never ask whether a trade was entered when trading_context already shows an active position. Remain strictly read-only."
+        )
+        if trading_ctx := self._trading_prompt_context():
+            parts.append(trading_ctx)
         parts.append(
             "For Notion and Todoist operations in Hindi, Hinglish, or English, use the notion_* "
             "and todoist_* API tools. Creating a Notion project, page, or checklist is an API "
@@ -2553,7 +2716,13 @@ class SierraLive:
                     generation = screen_access.ticket()
                     if self._input_blocked_by_secure_desktop():
                         raise ScreenCaptureBlocked("Screen sharing paused on a secure desktop.")
-                    img_b, mime_t = await asyncio.to_thread(_capture_screen, generation)
+                    cached = getattr(self, "_last_captured_screen", None)
+                    if (cached and len(cached) == 4 and cached[2] == generation
+                            and (time.monotonic() - cached[3]) < 1.5
+                            and not self.ui.telegram_private_visible()):
+                        img_b, mime_t = cached[0], cached[1]
+                    else:
+                        img_b, mime_t = await asyncio.to_thread(_capture_screen, generation)
                     screen_access.require(generation)
                     self._pending_vision = (img_b, mime_t, user_text, "screen", generation)
                     # The image is attached to this same exchange, so there is
@@ -2734,20 +2903,39 @@ class SierraLive:
                 await self.session.send_realtime_input(audio=blob)
 
     async def _run_screen_watch(self) -> None:
-        """Share a fresh, compressed screen frame at a low rate while awake."""
+        """Capture and stream authorized screen frames at a fixed 5-second monotonic cadence.
+
+        Decoupled completely from OCR, segmentation, and database persistence: heavy analysis
+        runs asynchronously in ``_run_visual_worker`` via a bounded drop-oldest queue.
+        """
+        next_capture_at: float | None = None
         while True:
             if not self._screen_watch_enabled or not self.session or not self._awake:
+                next_capture_at = None
                 await asyncio.sleep(0.5)
                 continue
 
-            await asyncio.sleep(SCREEN_WATCH_INTERVAL)
+            now_m = time.monotonic()
+            if next_capture_at is None:
+                next_capture_at = now_m + SCREEN_WATCH_INTERVAL
+            sleep_for = max(0.0, next_capture_at - now_m)
+            if sleep_for > 0:
+                await asyncio.sleep(sleep_for)
+
+            fire_now = time.monotonic()
+            # Advance monotonic schedule without burst catch-up if capture slept/lagged
+            next_capture_at += SCREEN_WATCH_INTERVAL
+            if fire_now - next_capture_at > 0.5:
+                self._visual_stats["lag_events"] += 1
+                next_capture_at = fire_now + SCREEN_WATCH_INTERVAL
+
             if not self._screen_watch_enabled or not self.session or not self._awake:
                 continue
             if self._input_blocked_by_secure_desktop() or self.ui.telegram_private_visible():
                 continue
 
             # Screens must not queue behind delayed audio. If the Live connection
-            # is already busy, the next interval will capture a newer frame.
+            # is already busy, skip streaming this frame rather than backing up audio.
             q = self.out_queue
             if q is None or q.qsize() > 8:
                 continue
@@ -2757,15 +2945,25 @@ class SierraLive:
                 if (not screen_access.permits(generation) or not self.session or not self._awake
                         or self.ui.telegram_private_visible()):
                     continue
+                cap_at = time.monotonic()
+                prev_cap = self._visual_stats.get("last_capture_at") or 0.0
+                if prev_cap > 0:
+                    self._visual_stats["last_interval_s"] = round(cap_at - prev_cap, 3)
+                self._visual_stats["last_capture_at"] = cap_at
+                self._visual_stats["captured"] += 1
+                self._last_captured_screen = (image_bytes, mime_type, generation, cap_at)
+
+                # Dispatch non-blockingly to background visual analyzer first (drop-oldest bounded queue)
+                self._enqueue_visual_frame(image_bytes, generation)
+
                 q = self.out_queue
-                if q is None or q.qsize() > 8:
-                    continue
-                q.put_nowait({
-                    "data": image_bytes,
-                    "mime_type": mime_type,
-                    "kind": "video",
-                    "generation": generation,
-                })
+                if q is not None and q.qsize() <= 8:
+                    q.put_nowait({
+                        "data": image_bytes,
+                        "mime_type": mime_type,
+                        "kind": "video",
+                        "generation": generation,
+                    })
                 self._screen_watch_last_error = ""
             except asyncio.QueueFull:
                 continue
@@ -2775,6 +2973,38 @@ class SierraLive:
                     print(f"[ScreenWatch] {message}")
                     self.ui.write_log(f"SYS: Screen watch paused: {message}")
                     self._screen_watch_last_error = message
+
+    async def _run_visual_worker(self) -> None:
+        """Process queued screen frames off the capture & voice loops."""
+        from core import trading_monitor as monitor
+
+        while True:
+            vq = getattr(self, "_visual_queue", None)
+            if vq is None:
+                await asyncio.sleep(0.25)
+                continue
+            image_bytes, generation, _captured_at, force_deep = await vq.get()
+            try:
+                if (not screen_access.permits(generation) or not self.session or not self._awake
+                        or self.ui.telegram_private_visible()
+                        or self._input_blocked_by_secure_desktop()):
+                    continue
+                res = await asyncio.to_thread(
+                    self._observe_trading_screen, image_bytes, generation, force_deep=force_deep,
+                )
+                if not screen_access.permits(generation) or not res:
+                    continue
+                notices = res.get("notices") or []
+                if notices and notices[0].get("priority", 0) >= 80:
+                    config = await asyncio.to_thread(monitor.load)
+                    await self._deliver_trading_intelligence(
+                        config,
+                        {"kind": f"context/{notices[0]['kind']}", "message": notices[0]["message"]},
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
 
     async def _listen_audio(self):
         print("[SIERRA] 🎤 Mic started")
@@ -3002,11 +3232,14 @@ class SierraLive:
         # face in the middle of it — got read as a photo of the user. What the
         # label *means* is explained once, in the generated [SELF] block.
         src = "[IMAGE SOURCE: SCREEN CAPTURE]"
+        chart_note = self._trading_prompt_context()
+        self._enqueue_visual_frame(img_b, generation)
+        payload_text = f"{src}\n{chart_note}\n\n{question}" if chart_note else f"{src}\n\n{question}"
         return await self._send_approved_screen(
             generation, self.session.send_client_content,
             turns={"role": "user", "parts": [
                 {"inline_data": {"mime_type": mime_t, "data": b64}},
-                {"text": f"{src}\n\n{question}"},
+                {"text": payload_text},
             ]},
             turn_complete=True,
         )
@@ -3042,6 +3275,7 @@ class SierraLive:
         confirmation_reply_turn = False
         x_open_handled = False
         vscode_handled = False
+        trading_handled = False
         awareness_mode_reply = None
         transcript_at = None
         first_audio_at = None
@@ -3052,6 +3286,7 @@ class SierraLive:
                 async for response in self.session.receive():
                     handled_vscode_in_response = vscode_handled
                     handled_x_in_response = x_open_handled
+                    handled_trading_in_response = trading_handled
                     handled_confirmation_in_response = confirmation_reply_turn
                     awareness_reply_for_tools = awareness_mode_reply
 
@@ -3087,9 +3322,9 @@ class SierraLive:
                     # Wait for the image analysis before playing a camera answer.
                     awaiting_camera = camera_intent(current_voice) in {"casual", "hand", "detailed"}
                     if response.data:
-                        if (self._interrupted or x_open_handled or vscode_handled or confirmation_reply_turn
-                                or awaiting_camera):
-                            pass  # The app handles confirmation replies directly.
+                        if (self._interrupted or x_open_handled or vscode_handled or trading_handled
+                                or confirmation_reply_turn or awaiting_camera):
+                            pass  # The app handles deterministic/confirmation replies directly.
                         else:
                             if self._turn_done_event and self._turn_done_event.is_set():
                                 self._turn_done_event.clear()
@@ -3112,7 +3347,7 @@ class SierraLive:
                         sc = response.server_content
 
                         if (not self._interrupted and not x_open_handled and not confirmation_reply_turn
-                                and not vscode_handled and not awaiting_camera
+                                and not vscode_handled and not trading_handled and not awaiting_camera
                                 and sc.output_transcription
                                 and sc.output_transcription.text):
                             txt = _clean_transcript(sc.output_transcription.text)
@@ -3144,6 +3379,7 @@ class SierraLive:
                                     confirmation_reply_turn = False
                                     x_open_handled = False
                                     vscode_handled = False
+                                    trading_handled = False
                                     input_confirmation = (
                                         confirm_gate.pending_ticket()
                                         if not self.ui.muted
@@ -3221,12 +3457,33 @@ class SierraLive:
                                         while not self.audio_in_queue.empty():
                                             self.audio_in_queue.get_nowait()
                                     asyncio.create_task(self._open_x_direct(x_page))
+                            if (not trading_handled and not vscode_handled and not x_open_handled
+                                    and not confirmation_reply_turn and not awareness_mode_reply
+                                    and not self._interrupted and not sc.interrupted
+                                    and not self.ui.muted and not self._input_blocked_by_secure_desktop()
+                                    and transcription and transcription.finished):
+                                trading_res = await asyncio.to_thread(self._observe_trading_message, user_command)
+                                if self._is_clear_trading_lifecycle_turn(user_command, trading_res):
+                                    trading_handled = True
+                                    handled_trading_in_response = True
+                                    det_reply = trading_res["reply"]
+                                    out_buf.clear()
+                                    self._visemes.reset()
+                                    if self.audio_in_queue is not None:
+                                        while not self.audio_in_queue.empty():
+                                            self.audio_in_queue.get_nowait()
+                                    self.ui.write_log(f"{self._asst_name}: {det_reply}")
+                                    self._session_log.append(f"{self._asst_name}: {det_reply}")
+                                    await asyncio.to_thread(local_data.record_live, "Sierra", det_reply)
+                                    if hasattr(self, "_market_speech"):
+                                        self._market_speech.put_nowait(det_reply)
 
                         if sc.turn_complete:
                             self._learning_voice_busy = False
                             awareness_mode_reply = None
                             x_open_handled = False
                             vscode_handled = False
+                            trading_handled = False
                             confirmation_reply_turn = False
                             if transcript_at is not None and first_audio_at is not None:
                                 elapsed_ms = (first_audio_at - transcript_at) * 1000
@@ -3284,6 +3541,7 @@ class SierraLive:
                                     await asyncio.to_thread(
                                         lambda: (
                                             self._observe_awareness_message(full_in, "final voice transcript"),
+                                            None if handled_trading_in_response else self._observe_trading_message(full_in),
                                             learning.observe(full_in, online=True),
                                         )
                                     )
@@ -3306,6 +3564,16 @@ class SierraLive:
                                 if full_out in self._last_out_logged:
                                     full_out = ""
                             if full_out:
+                                corrected_out, out_corrected, _ = await asyncio.to_thread(
+                                    self._validate_and_fix_trading_reply, full_out
+                                )
+                                if out_corrected:
+                                    if self.audio_in_queue is not None:
+                                        while not self.audio_in_queue.empty():
+                                            self.audio_in_queue.get_nowait()
+                                    full_out = corrected_out
+                                    if hasattr(self, "_market_speech"):
+                                        self._market_speech.put_nowait(corrected_out)
                                 self._learning_typed_request = ""
                                 self._last_out_logged = full_out
                                 self.ui.write_log(f"{self._asst_name}: {full_out}")
@@ -3331,10 +3599,10 @@ class SierraLive:
                             continue
                         if self._sleep_if_requested(" ".join(in_buf)):
                             return
-                        if handled_vscode_in_response or handled_x_in_response or handled_confirmation_in_response or (
-                            input_confirmation is not None
-                            and confirm_gate.reply_choice(" ".join(in_buf)) is not None
-                        ):
+                        if (handled_vscode_in_response or handled_x_in_response or handled_trading_in_response
+                                or trading_handled or handled_confirmation_in_response or (
+                                input_confirmation is not None
+                                and confirm_gate.reply_choice(" ".join(in_buf)) is not None)):
                             await self.session.send_tool_response(function_responses=[
                                 types.FunctionResponse(id=fc.id, name=fc.name, response={
                                     "result": "This answer is handled by the application. Do not call tools for it."
@@ -3374,6 +3642,8 @@ class SierraLive:
                                     id=fc.id, name=fc.name, response={"result": result},
                                 ))
                                 continue
+                            if fc.name == "trading_context" and voice_text and voice_transcription_finished is True:
+                                await asyncio.to_thread(self._observe_trading_message, voice_text)
                             fr = await self._execute_tool(
                                 fc, voice_text or last_voice_request,
                                 awareness_voice_text=voice_text if voice_transcription_finished is True else "",
@@ -3877,6 +4147,9 @@ class SierraLive:
                         still_enabled = await asyncio.to_thread(monitor.load) == config
                         if report and still_enabled:
                             self.ui.refresh_trading_intelligence(render(report, config))
+                            notices = await asyncio.to_thread(self._observe_trading_report, report)
+                            if not alert and notices and notices[0].get("priority", 0) >= 80:
+                                alert = {"kind": f"context/{notices[0]['kind']}", "message": notices[0]["message"]}
                             await self._deliver_trading_intelligence(config, alert)
                         delay = min(max(1, next_poll-time.monotonic()), (8 if low_power else 3) if live else 15)
                     elif was_enabled:
@@ -4210,6 +4483,7 @@ class SierraLive:
                     connected_at = time.monotonic()
                     self.audio_in_queue   = asyncio.Queue()
                     self.out_queue        = asyncio.Queue(maxsize=200)
+                    self._visual_queue    = asyncio.Queue(maxsize=1)
                     self._turn_done_event = asyncio.Event()
 
                     # The local wake listener may have captured the first part
@@ -4262,6 +4536,7 @@ class SierraLive:
                     tg.create_task(self._watch_reconnect())
                     tg.create_task(self._send_realtime())
                     tg.create_task(self._run_screen_watch())
+                    tg.create_task(self._run_visual_worker())
                     tg.create_task(self._listen_audio())
                     tg.create_task(self._receive_audio())
                     tg.create_task(self._play_audio())
@@ -4421,6 +4696,8 @@ class SierraLive:
                 # while SIERRA waits for the next wake phrase.
                 self.audio_in_queue = None
                 self.out_queue = None
+                self._visual_queue = None
+                self._last_captured_screen = None
                 self._turn_done_event = None
                 self._pending_vision = None
                 # Only save if there was a real conversation (≥3 turns)

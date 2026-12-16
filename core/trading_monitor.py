@@ -298,9 +298,9 @@ def _published(raw):
 
 
 def legacy_personal(symbol, timeframe):
-    if timeframe != "1m" or not LEGACY_DB.is_file():
-        return None
     try:
+        if timeframe != "1m" or not LEGACY_DB.is_file():
+            return None
         return next((row for row in legacy_recent(10) if row.get("underlying") == symbol), None)
     except (OSError, ValueError, KeyError, sqlite3.Error):
         return None

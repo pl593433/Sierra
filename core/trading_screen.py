@@ -136,10 +136,12 @@ def inspect(report, *, ticket, capture=None, run_ocr=None, run_geometry=geometry
     data, _ = capture(ticket)
     access.require(ticket)
     visual = labels("")
+    raw_tsv = ""
     ocr_status = "Tesseract unavailable"
     if run_ocr is not None:
         try:
-            visual = labels(run_ocr(data))
+            raw_tsv = run_ocr(data) or ""
+            visual = labels(raw_tsv)
             ocr_status = "local OCR"
         except (OSError, ValueError, subprocess.SubprocessError):
             ocr_status = "local OCR unavailable"
@@ -157,5 +159,19 @@ def inspect(report, *, ticket, capture=None, run_ocr=None, run_geometry=geometry
         confidence = "visual identity unverified"
     else:
         confidence = "chart labels available; geometry is supplementary"
+    multi_chart = None
+    try:
+        from core.trading_visual import inspect_chart_screen
+
+        multi_chart = inspect_chart_screen(
+            data,
+            ticket=ticket,
+            ocr_input=raw_tsv if raw_tsv else None,
+        )
+    except ScreenCaptureBlocked:
+        raise
+    except (ImportError, OSError, ValueError):
+        multi_chart = None
     return {"visual": visual, "discrepancies": discrepancies, "ocr_status": ocr_status, "confidence": confidence,
+            "multi_chart": multi_chart,
             "price_comparison_requires": "Matching instrument, timeframe and explicitly labelled closed candle timestamp"}
