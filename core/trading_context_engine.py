@@ -18,9 +18,11 @@ from typing import Any
 
 from core.screen_privacy import ScreenCaptureBlocked, access as screen_access
 from core.trading_alerts import IST
+from core.trading_behavioral_awareness import TradingAwarenessEvaluator
 from core.trading_chart_analysis import analyze_instrument_chart, multi_timeframe_summary
 from core.trading_cross_chart import analyze_cross_charts
 from core.trading_events import EventProcessor, parse_trading_event
+from core.trading_judgment import evaluate_trading_decision, parse_trading_thesis
 from core.trading_positions import BrokerPositionProvider, PositionManager, PositionState
 from core.trading_response_guard import (
     compose_event_reply,
@@ -28,6 +30,7 @@ from core.trading_response_guard import (
     validate_trading_response,
 )
 from core.trading_session_memory import TradingSessionMemory
+from core.trading_suggestions import TradeSuggestionEngine, generate_trade_suggestion
 from core.trading_visual import (
     ChartRegistry,
     FastVisualTracker,
@@ -131,6 +134,60 @@ class TradingSessionObserver:
                     f"{inst}: market structure shifted from {prev_bias} to {bias}.", inst, ts,
                 ))
 
+        # 4. 10D Risk-limit breaches, tentative behavioral cues & judgment revisions
+        aw10 = context.get("awareness_10d") or {}
+        proactive_enabled = bool((aw10.get("proactive") or {}).get("enabled", True))
+        risk_info = aw10.get("risk") or {}
+        inst_hint = (aw10.get("market") or {}).get("instrument")
+        if risk_info.get("risk_breach"):
+            for warn in risk_info.get("warnings") or []:
+                candidates.append(ObservationNotice(
+                    f"risk_breach:{inst_hint or 'global'}:{warn[:48]}",
+                    96,
+                    "risk_limit_breach",
+                    f"Risk limit breach: {warn}",
+                    inst_hint,
+                    ts,
+                ))
+        elif proactive_enabled:
+            for warn in risk_info.get("warnings") or []:
+                candidates.append(ObservationNotice(
+                    f"risk_warn:{inst_hint or 'global'}:{warn[:48]}",
+                    80,
+                    "risk_warning",
+                    warn,
+                    inst_hint,
+                    ts,
+                ))
+
+        beh_info = aw10.get("behavioral") or {}
+        if proactive_enabled and beh_info.get("enabled", True):
+            for cue in beh_info.get("cues") or []:
+                pat = cue.get("pattern") or "cue"
+                sev = cue.get("severity") or "medium"
+                obs_msg = cue.get("observed_evidence") or cue.get("trading_consequence") or ""
+                if obs_msg:
+                    candidates.append(ObservationNotice(
+                        f"behavior:{pat}",
+                        79 if sev == "high" else 68,
+                        f"behavioral_{pat}",
+                        f"Tentative behavioral note ({pat}): {obs_msg}",
+                        inst_hint,
+                        ts,
+                    ))
+
+        latest_j = context.get("latest_judgment") or {}
+        rev_msg = latest_j.get("revision_note") or latest_j.get("revision_reason")
+        if latest_j.get("conclusion_revised") and rev_msg:
+            candidates.append(ObservationNotice(
+                f"judgment_rev:{latest_j.get('instrument')}:{latest_j.get('verdict')}",
+                84,
+                "judgment_revised",
+                f"{latest_j.get('instrument')}: {rev_msg}",
+                latest_j.get("instrument"),
+                ts,
+            ))
+
         self._prev_state = {
             "overall_freshness": freshness,
             "setups": {k: (v.get("setup") or {}).get("setup_status") for k, v in (context.get("analyses") or {}).items()},
@@ -155,6 +212,7 @@ class TradingContextEngine:
         self,
         *,
         session_db_path: Path | str | None = None,
+        suggestions_db_path: Path | str | None = None,
         broker_provider: BrokerPositionProvider | None = None,
         cooldown_seconds: int = 120,
     ) -> None:
@@ -164,6 +222,12 @@ class TradingContextEngine:
         self.positions = PositionManager(broker_provider=broker_provider)
         self.events = EventProcessor()
         self.observer = TradingSessionObserver(cooldown_seconds=cooldown_seconds)
+        self.awareness_eval = TradingAwarenessEvaluator()
+        sug_path = Path(suggestions_db_path) if suggestions_db_path is not None else (self.memory.db_path.parent / "trading_suggestions.sqlite3")
+        self.suggestions = TradeSuggestionEngine(db_path=sug_path)
+        self._prior_verdicts: dict[str, dict[str, Any]] = {}
+        self._latest_judgment: dict[str, Any] | None = None
+        self._configured_risk_limits: dict[str, Any] = {}
         self._visual_tracker = FastVisualTracker()
         self._last_screen_obs: dict[str, Any] | None = None
         self._last_chart_events: list[dict[str, Any]] = []
@@ -253,8 +317,19 @@ class TradingContextEngine:
         chart_ref = self.charts.resolve_reference(raw)
         parsed = parse_trading_event(raw, timestamp=ts, source="user_reported")
         if parsed is None:
+            thesis = parse_trading_thesis(raw)
+            judgment = None
+            if thesis.get("is_trading_judgment_query") and (
+                self._extra_bars or self._last_market_report or self.charts.all_charts(visible_only=True) or self.positions.open_positions()
+            ):
+                judgment = self.evaluate_decision(raw, now=ts)
             self.persist(now=ts)
-            return {"event_detected": False, "chart_reference": chart_ref if chart_ref.get("matched") else None}
+            return {
+                "event_detected": False,
+                "chart_reference": chart_ref if chart_ref.get("matched") else None,
+                "decision_evaluated": judgment is not None,
+                "judgment": judgment,
+            }
 
         # Enrich unspecified instrument from resolved chart reference ONLY if unambiguous!
         if parsed.get("instrument") == "UNSPECIFIED" and chart_ref.get("matched") and chart_ref.get("chart"):
@@ -479,12 +554,36 @@ class TradingContextEngine:
                 merged.setdefault(self._last_market_report.get("symbol", "primary"), chain)
         return merged
 
-    def build_fused_context(self, *, now: int | None = None, check_broker: bool = True, db: Any | None = None) -> dict[str, Any]:
+    @staticmethod
+    def _load_trading_prefs(preferences: dict[str, Any] | None = None) -> dict[str, Any]:
+        if preferences is not None:
+            return dict(preferences)
+        try:
+            from memory.config_manager import get_cognitive_preferences
+            return dict(get_cognitive_preferences() or {})
+        except Exception:
+            return {}
+
+    def build_fused_context(
+        self,
+        *,
+        now: int | None = None,
+        check_broker: bool = True,
+        db: Any | None = None,
+        preferences: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Thread-safe wrapper fusing charts, market data, positions, events, strategy, cross-chart, and awareness."""
         with self._lock:
-            return self._build_fused_context_unlocked(now=now, check_broker=check_broker, db=db)
+            return self._build_fused_context_unlocked(now=now, check_broker=check_broker, db=db, preferences=preferences)
 
-    def _build_fused_context_unlocked(self, *, now: int | None = None, check_broker: bool = True, db: Any | None = None) -> dict[str, Any]:
+    def _build_fused_context_unlocked(
+        self,
+        *,
+        now: int | None = None,
+        check_broker: bool = True,
+        db: Any | None = None,
+        preferences: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         ts = int(time.time()) if now is None else int(now)
         broker_sync = self.positions.reconcile_broker_positions() if check_broker else {
             "broker_available": False, "contradictions": [],
@@ -525,10 +624,25 @@ class TradingContextEngine:
                     "resistance_20": (rep.get("chart") or {}).get("facts", {}).get("resistance"),
                     "regime": (rep.get("chart") or {}).get("regime"),
                 },
+                "volatility": {
+                    "atr_14": (rep.get("chart") or {}).get("facts", {}).get("atr"),
+                },
+                "volume_analysis": {
+                    "relative_volume": (rep.get("chart") or {}).get("facts", {}).get("relative_volume"),
+                },
+                "indicators": {
+                    k: (rep.get("chart") or {}).get("facts", {}).get(k)
+                    for k in ("ema", "sma", "rsi", "adx", "macd", "macd_signal")
+                    if (rep.get("chart") or {}).get("facts", {}).get(k) is not None
+                },
                 "market_structure": (rep.get("chart") or {}).get("structure"),
                 "breakout_status": {
-                    "confirmed_breakout": "breakout" if "breakout" in ((rep.get("chart") or {}).get("events") or []) else None,
+                    "confirmed_breakout": "breakout" if "breakout" in ((rep.get("chart") or {}).get("events") or []) else (
+                        "breakdown" if "breakdown" in ((rep.get("chart") or {}).get("events") or []) else None
+                    ),
                     "intrabar_breakout": None,
+                    "false_breakout": any("upside" in e and ("rejection" in e or "failed" in e) for e in ((rep.get("chart") or {}).get("events") or [])),
+                    "false_breakdown": any("downside" in e and ("rejection" in e or "failed" in e) for e in ((rep.get("chart") or {}).get("events") or [])),
                 },
                 "setup": {
                     "setup_status": (
@@ -651,9 +765,80 @@ class TradingContextEngine:
             "provenance": self.memory.state.get("provenance"),
             "chart_movements": dict(self._chart_movements),
         }
+        prefs = self._load_trading_prefs(preferences)
+        report_strats = list((self._last_market_report or {}).get("strategies") or [])
+        awareness_10d = self.awareness_eval.assess_all(
+            context=context,
+            strategy_results=report_strats,
+            risk_limits=self._configured_risk_limits or None,
+            preferences=prefs,
+            now=ts,
+        )
+        context["awareness_10d"] = awareness_10d
+        # Merge newly detected contradictions from 10D evaluator without duplicating
+        existing_details = {c.get("detail") for c in contradictions}
+        for c in awareness_10d.get("contradictions") or []:
+            if c.get("detail") not in existing_details:
+                contradictions.append({"kind": c.get("type", "contradiction"), "instrument": None, "detail": c["detail"]})
+                existing_details.add(c.get("detail"))
+
+        active_suggestions: list[dict[str, Any]] = []
+        if prefs.get("trading_suggestions_enabled", True):
+            for sym_k, ana_v in list(analyses.items())[:4]:
+                if ana_v.get("numerical_available"):
+                    sug = generate_trade_suggestion(
+                        instrument=sym_k,
+                        timeframe=ana_v.get("timeframe", "5m"),
+                        analysis=ana_v,
+                        awareness=awareness_10d,
+                        quant=probs,
+                        data_freshness=ana_v.get("data_freshness", overall_freshness),
+                        risk_limits=self._configured_risk_limits or None,
+                        now=ts,
+                    )
+                    active_suggestions.append(sug)
+        context["active_suggestions"] = active_suggestions
+        context["latest_judgment"] = self._latest_judgment
+        context["suggestion_history"] = self.suggestions.recent_suggestions(limit=6)
+        context["forecast_calibration"] = self.suggestions.forecast_calibration_summary()
         context["awareness"] = self.awareness_snapshot(context, now=ts)
         self._last_context = context
         return context
+
+    def evaluate_decision(
+        self,
+        proposal_or_text: str | dict[str, Any],
+        *,
+        strategy: dict[str, Any] | None = None,
+        risk_limits: dict[str, Any] | None = None,
+        historical_trades: list[dict[str, Any]] | None = None,
+        preferences: dict[str, Any] | None = None,
+        now: int | None = None,
+    ) -> dict[str, Any]:
+        """Run independent non-sycophantic evaluation on a user proposal or trading opinion."""
+        with self._lock:
+            ctx = self._last_context or self.build_fused_context(check_broker=False, now=now)
+            eff_limits = risk_limits if risk_limits is not None else (self._configured_risk_limits or None)
+            res = evaluate_trading_decision(
+                proposal_or_text,
+                ctx,
+                strategy=strategy,
+                risk_limits=eff_limits,
+                evaluator=self.awareness_eval,
+                suggestion_engine=self.suggestions,
+                prior_verdicts=self._prior_verdicts,
+                historical_trades=historical_trades,
+                language=self._language,
+                preferences=preferences,
+                now=now,
+            )
+            self._latest_judgment = res
+            self._last_context = None
+            self._prompt_cache = None
+            if res.get("contradictions"):
+                self.memory.record_warning("decision_contradiction", res["contradictions"][0]["detail"], observed_at=now)
+            self.persist(now=now, force=True)
+            return res
 
     def awareness_snapshot(self, context: dict[str, Any], *, now: int | None = None) -> dict[str, Any]:
         """15-dimension trading situational awareness snapshot (Phase 8)."""
@@ -847,8 +1032,15 @@ class TradingContextEngine:
                     lines.append("Cross-chart: " + " | ".join(self._last_context["cross_chart"]["observations"][:2]))
                 if self._last_context.get("uncertainties"):
                     lines.append("Uncertainties: " + "; ".join(self._last_context["uncertainties"][:2]))
+            if self._latest_judgment:
+                j = self._latest_judgment
+                lines.append(
+                    f"Latest independent verdict ({j.get('instrument')}): {j.get('verdict')} "
+                    f"[agreement={j.get('agreement_with_user')}] — {(j.get('challenged_assumptions') or ['evidence-gated'])[:1][0]}"
+                )
             lines.append(
-                "Rules: Never confuse option premium charts with index charts; never treat SL trail/modification as trade exit or guaranteed profit; "
+                "Rules: Evidence over preference — never sugarcoat or agree blindly with unsupported trades; no trade is a valid decision; "
+                "never confuse option premium charts with index charts; never treat SL trail/modification as trade exit or guaranteed profit; "
                 "never treat unrealized P&L as realized; remain strictly read-only."
             )
             self._prompt_cache = "\n".join(lines)

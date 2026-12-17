@@ -434,6 +434,10 @@ COGNITIVE_PREFERENCE_DEFAULTS: dict[str, object] = {
     "quiet_end": "07:00",
     "focus_mode": False,
     "trading_mode": False,
+    "trading_suggestions_enabled": True,
+    "trading_awareness_enabled": True,
+    "trading_proactive_alerts_enabled": True,
+    "trading_behavioral_awareness_enabled": True,
     "silence_requested": False,
     "silence_until_epoch": 0,          # unix epoch until temporary silence ends
     "user_availability": "auto",       # auto | free | routine | focus | trading

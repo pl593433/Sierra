@@ -997,6 +997,12 @@ class SierraLive:
                     local_data.record("Sierra", reply)
                     await asyncio.to_thread(self._speak_offline, reply)
                     return
+                if trading_res and trading_res.get("decision_evaluated") and (trading_res.get("judgment") or {}).get("response"):
+                    reply = trading_res["judgment"]["response"]
+                    self.ui.write_log(f"Sierra: {reply}")
+                    local_data.record("Sierra", reply)
+                    await asyncio.to_thread(self._speak_offline, reply)
+                    return
                 learning.observe(user_text)
                 reply = await asyncio.to_thread(self._offline_agent.execute_text_command, user_text)
                 reply, _, _ = await asyncio.to_thread(self._validate_and_fix_trading_reply, reply)
@@ -1584,12 +1590,33 @@ class SierraLive:
         try:
             res = tctx.observe_conversation(text)
             engine = getattr(self, "_awareness", None)
-            if engine is not None and res.get("event_detected"):
+            if engine is not None and (res.get("event_detected") or res.get("decision_evaluated")):
                 ctx = tctx.build_fused_context(check_broker=False)
                 engine.observe_trading_context(ctx)
             return res
         except Exception:
             return None
+
+    @staticmethod
+    def _render_trading_dashboard(owner, report, config):
+        from core.trading_dashboard import render
+        from core.trading_context_engine import TradingContextEngine
+
+        tctx = getattr(owner, "_trading_context", None)
+        ctx = None
+        if isinstance(tctx, TradingContextEngine):
+            try:
+                ctx = tctx._last_context or tctx.build_fused_context(check_broker=False)
+            except Exception:
+                ctx = None
+        prefs = None
+        try:
+            raw_prefs = get_cognitive_preferences()
+            if isinstance(raw_prefs, dict):
+                prefs = raw_prefs
+        except Exception:
+            prefs = None
+        return render(report, config, context=ctx, preferences=prefs)
 
     def _observe_trading_screen(self, image_bytes, ticket, *, force_deep: bool = False):
         tctx = getattr(self, "_trading_context", None)
@@ -1673,7 +1700,7 @@ class SierraLive:
             return reply, False, []
         try:
             ctx = tctx._last_context or tctx.build_fused_context(check_broker=False)
-            if not (ctx.get("charts") or ctx.get("open_positions_count") or ctx.get("recent_events")):
+            if not (ctx.get("charts") or ctx.get("open_positions_count") or ctx.get("recent_events") or ctx.get("latest_judgment")):
                 return reply, False, []
             val = tctx.validate_reply(reply)
             if not val.get("valid") and val.get("safe_fallback_response"):
@@ -1744,7 +1771,7 @@ class SierraLive:
                 result = inspect(report, ticket=ticket)
                 self.ui.show_trading_screen(result, ticket)
                 return
-            self.ui.show_content(TITLE, render(report, config))
+            self.ui.show_content(TITLE, SierraLive._render_trading_dashboard(self, report, config))
         except ScreenCaptureBlocked as exc:
             self.ui.show_content(TITLE, str(exc))
         except RuntimeError as exc:
@@ -1864,6 +1891,8 @@ class SierraLive:
                     self.ui.write_log(f"User: {text}")
                     if trading_res and trading_res.get("event_detected") and trading_res.get("reply"):
                         reply = trading_res["reply"]
+                    elif trading_res and trading_res.get("decision_evaluated") and (trading_res.get("judgment") or {}).get("response"):
+                        reply = trading_res["judgment"]["response"]
                     else:
                         reply = self._offline_agent.execute_text_command(text)
                         reply, _, _ = self._validate_and_fix_trading_reply(reply)
@@ -4146,7 +4175,7 @@ class SierraLive:
                             report = alert = None
                         still_enabled = await asyncio.to_thread(monitor.load) == config
                         if report and still_enabled:
-                            self.ui.refresh_trading_intelligence(render(report, config))
+                            self.ui.refresh_trading_intelligence(SierraLive._render_trading_dashboard(self, report, config))
                             notices = await asyncio.to_thread(self._observe_trading_report, report)
                             if not alert and notices and notices[0].get("priority", 0) >= 80:
                                 alert = {"kind": f"context/{notices[0]['kind']}", "message": notices[0]["message"]}
@@ -4175,6 +4204,8 @@ class SierraLive:
         from core.trading_monitor import announcement, delivery_allowed
 
         prefs = get_cognitive_preferences()
+        if not prefs.get("trading_proactive_alerts_enabled", True):
+            return
         now = datetime.now().astimezone()
         quiet_hours = prefs["quiet_hours_enabled"] and _in_quiet_hours(now, prefs["quiet_start"], prefs["quiet_end"])
         engine = self._awareness

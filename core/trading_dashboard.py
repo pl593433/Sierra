@@ -54,10 +54,158 @@ def _probability_line(estimate):
     return f"{summary} · {estimate['probability']:.0%} · Wilson 95% {lo:.0%}–{hi:.0%}"
 
 
-def render(report, config):
+def _toggle_line(prefs):
+    p = prefs or {}
+    flags = (
+        ("Trade Suggestions", p.get("trading_suggestions_enabled", True)),
+        ("Trading Awareness", p.get("trading_awareness_enabled", True)),
+        ("Proactive Alerts", p.get("trading_proactive_alerts_enabled", True)),
+        ("Behavioral Awareness", p.get("trading_behavioral_awareness_enabled", True)),
+    )
+    return "Controls · " + " · ".join(f"{name}: {'ON' if on else 'OFF'}" for name, on in flags)
+
+
+def render_independent_sections(context, preferences=None):
+    """Render independent judgment, active setups, risk/behavioral awareness, suggestion history, and forecast scorecard."""
+    ctx = context or {}
+    prefs = preferences or {}
+    lines = ["", "Independent Trading Intelligence (read-only)", _toggle_line(prefs)]
+    lines.append(
+        f"Data freshness · {ctx.get('overall_freshness', 'unknown')} · observed {_stamp(ctx.get('observed_at'))}"
+    )
+
+    judgment = ctx.get("latest_judgment")
+    if isinstance(judgment, dict) and judgment.get("verdict"):
+        lines += [
+            "",
+            "Independent Verdict",
+            f"{judgment.get('instrument', 'UNSPECIFIED')} · {judgment.get('verdict')} · "
+            f"agreement={judgment.get('agreement_with_user', 'neutral')}",
+        ]
+        rev = judgment.get("revision_note") or judgment.get("revision_reason")
+        if judgment.get("conclusion_revised") and rev:
+            lines.append(f"  Revision · {rev}")
+        for item in (judgment.get("challenged_assumptions") or [])[:4]:
+            lines.append(f"  Challenge · {item}")
+        for item in (judgment.get("facts") or [])[:3]:
+            lines.append(f"  Fact · {item}")
+        for item in (judgment.get("observations") or [])[:3]:
+            lines.append(f"  Observation · {item}")
+        competing = judgment.get("competing_hypotheses") or {}
+        if isinstance(competing, dict):
+            for stance, details in competing.items():
+                sup_txt = "; ".join((details or {}).get("supporting") or [])
+                if sup_txt:
+                    lines.append(f"  {str(stance).title()} case · {sup_txt}")
+
+    sug_enabled = prefs.get("trading_suggestions_enabled", True)
+    lines += ["", "Active Setup Monitoring"]
+    if not sug_enabled:
+        lines.append("Trade suggestions toggle is OFF.")
+    else:
+        suggestions = ctx.get("active_suggestions") or []
+        if not suggestions:
+            lines.append("No active setups meeting observation criteria. No trade is a valid decision.")
+        for sug in suggestions:
+            lines.append(
+                f"{sug.get('instrument')} · {sug.get('asset_class', 'instrument')} · {sug.get('timeframe', '5m')} · "
+                f"{sug.get('directional_bias')} · verdict {sug.get('verdict')} · stage {sug.get('lifecycle_stage')}"
+            )
+            zone = sug.get("entry_zone")
+            if isinstance(zone, (list, tuple)) and len(zone) == 2:
+                zone_txt = f"{_num(zone[0])}–{_num(zone[1])}"
+            elif isinstance(zone, dict):
+                zone_txt = f"{_num(zone.get('low'))}–{_num(zone.get('high'))}"
+            else:
+                zone_txt = str(zone or "pending confirmation")
+            lines.append(
+                f"  Entry zone {zone_txt} · stop {_num(sug.get('stop_loss'))} · "
+                f"target {_num((sug.get('targets') or [None])[0])} · R:R {_num(sug.get('estimated_rr'))}"
+            )
+            invs = sug.get("invalidation_conditions") or []
+            lines.append(f"  Invalidation · {'; '.join(invs[:2]) if invs else 'unspecified'}")
+            for item in (sug.get("supporting_evidence") or [])[:3]:
+                lines.append(f"  Supports · {item}")
+            for item in (sug.get("contradictory_evidence") or [])[:3]:
+                lines.append(f"  Against · {item}")
+            qv = sug.get("probability_estimate") or {}
+            if qv.get("status") == "ESTIMATED" and qv.get("probability") is not None:
+                ci = qv.get("uncertainty_95") or [0.0, 0.0]
+                lines.append(
+                    f"  Probability {qv['probability']:.0%} · Wilson 95% {ci[0]:.0%}–{ci[1]:.0%} · "
+                    f"n={qv.get('sample_size')} · EV {_num(qv.get('expected_value_r'))}R · "
+                    f"Brier {_num(qv.get('brier_score'))}"
+                )
+            else:
+                lines.append(
+                    f"  Probability & uncertainty · unavailable (n={qv.get('sample_size', 0)}, "
+                    f"{qv.get('reason') or sug.get('uncertainty', 'insufficient validated sample')})"
+                )
+
+    aw_enabled = prefs.get("trading_awareness_enabled", True)
+    beh_enabled = prefs.get("trading_behavioral_awareness_enabled", True)
+    aw10 = ctx.get("awareness_10d") or {}
+    lines += ["", "Risk Warnings & Awareness"]
+    if not aw_enabled:
+        lines.append("Trading awareness toggle is OFF.")
+    else:
+        risk_info = aw10.get("risk") or {}
+        if risk_info.get("warnings"):
+            for warn in risk_info["warnings"]:
+                lines.append(f"  Risk warning · {warn}")
+        else:
+            lines.append(
+                f"  Configured risk limits: {'yes' if risk_info.get('risk_limits_configured') else 'not configured (never invented)'}"
+            )
+        for contra in (aw10.get("contradictions") or [])[:4]:
+            lines.append(f"  Contradiction · {contra.get('detail')}")
+        self_aw = aw10.get("self_awareness") or {}
+        if self_aw.get("missing_sources"):
+            lines.append("  Data gaps · " + ", ".join(self_aw["missing_sources"]))
+        if not beh_enabled:
+            lines.append("  Behavioral awareness toggle is OFF.")
+        else:
+            beh = aw10.get("behavioral") or {}
+            cues = beh.get("cues") or []
+            if cues:
+                for cue in cues[:4]:
+                    msg = cue.get("observed_evidence") or cue.get("trading_consequence") or ""
+                    lines.append(f"  Behavioral note (tentative) · {cue.get('pattern')}: {msg}")
+            else:
+                lines.append("  Behavioral cues · none observed in active session.")
+
+    hist = ctx.get("suggestion_history") or []
+    lines += ["", "Suggestion History"]
+    if not hist:
+        lines.append("No recorded suggestion lifecycle entries yet.")
+    else:
+        for row in hist[:6]:
+            lines.append(
+                f"  {row.get('suggestion_id') or row.get('id')} · {row.get('instrument')} · {row.get('verdict')} · "
+                f"stage={row.get('lifecycle_stage')} · outcome={row.get('outcome') if row.get('outcome') is not None else 'open'}"
+                + (f" · quality={row['decision_quality']}" if row.get("decision_quality") else "")
+            )
+
+    cal = ctx.get("forecast_calibration") or {}
+    lines += ["", "Forecast Validation History"]
+    resolved_n = cal.get("resolved_forecasts") or cal.get("observations") or 0
+    if not resolved_n:
+        lines.append("No resolved independent forecasts recorded yet.")
+    else:
+        lines.append(
+            f"  Resolved n={resolved_n} · Brier {_num(cal.get('brier_score'))} · "
+            f"log loss {_num(cal.get('log_loss'))}"
+        )
+    return "\n".join(lines)
+
+
+def render(report, config, *, context=None, preferences=None):
     monitoring = "Enabled" if config["enabled"] else "Off"
     if not report:
-        return f"Monitoring · {monitoring}\nNo assessment recorded. Enter Trading setup to create a local configuration."
+        base = f"Monitoring · {monitoring}\nNo assessment recorded. Enter Trading setup to create a local configuration."
+        if context is not None or preferences is not None:
+            return base + "\n" + render_independent_sections(context, preferences)
+        return base
     chart = report["chart"]
     facts = chart.get("facts", {})
     regime = chart.get("regime", {})
@@ -171,6 +319,8 @@ def render(report, config):
     if report.get("corrections"):
         lines.extend(("", "User feedback awaiting review"))
         lines.extend(f"{_stamp(row['candle'])} · {row['kind']}" for row in report["corrections"])
+    if context is not None or preferences is not None:
+        lines.append(render_independent_sections(context, preferences))
     return "\n".join(lines)
 
 

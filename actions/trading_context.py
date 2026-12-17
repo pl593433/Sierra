@@ -34,19 +34,23 @@ def run(parameters: dict[str, Any], player=None) -> dict[str, Any] | str:
 
     if operation == "get_context":
         use_broker = bool(args.get("check_broker", False))
-        ctx = engine._last_context if (engine._last_context is not None and not use_broker) else engine.build_fused_context(check_broker=use_broker)
+        if use_context := (engine._last_context if (engine._last_context is not None and not use_broker) else engine.build_fused_context(check_broker=use_broker)):
+            pass
         return {
             "read_only": True,
-            "session_date": ctx["session_date"],
-            "overall_freshness": ctx["overall_freshness"],
-            "charts": ctx["charts"],
-            "positions": ctx["positions"],
-            "recent_events": ctx["recent_events"],
-            "cross_chart": ctx["cross_chart"],
-            "awareness": ctx["awareness"],
-            "uncertainties": ctx["uncertainties"],
-            "contradictions": ctx["contradictions"],
-            "chart_movements": ctx.get("chart_movements", {}),
+            "session_date": use_context["session_date"],
+            "overall_freshness": use_context["overall_freshness"],
+            "charts": use_context["charts"],
+            "positions": use_context["positions"],
+            "recent_events": use_context["recent_events"],
+            "cross_chart": use_context["cross_chart"],
+            "awareness": use_context["awareness"],
+            "awareness_10d": use_context.get("awareness_10d"),
+            "independent_judgment": use_context.get("latest_judgment"),
+            "active_suggestions": use_context.get("active_suggestions"),
+            "uncertainties": use_context["uncertainties"],
+            "contradictions": use_context["contradictions"],
+            "chart_movements": use_context.get("chart_movements", {}),
             "visual_stats": engine.visual_stats(),
             "prompt_summary": engine.prompt_context_summary(),
         }
@@ -96,21 +100,51 @@ def run(parameters: dict[str, Any], player=None) -> dict[str, Any] | str:
             "overall_freshness": ctx["overall_freshness"],
         }
 
+    if operation == "evaluate_decision":
+        text = str(args.get("text") or "").strip()
+        proposal = args.get("proposal")
+        if not text and not isinstance(proposal, dict):
+            return {"status": "error", "message": "Provide decision text or proposal object to evaluate independently."}
+        res = engine.evaluate_decision(text or proposal)
+        return {"read_only": True, "broker_action_taken": False, **res}
+
+    if operation == "suggest_trades":
+        ctx = engine.build_fused_context(check_broker=False)
+        return {
+            "read_only": True,
+            "broker_action_taken": False,
+            "verdicts": ctx.get("active_suggestions") or [],
+            "awareness_10d": ctx.get("awareness_10d"),
+            "no_trade_valid": True,
+        }
+
+    if operation == "lifecycle_status":
+        return {
+            "read_only": True,
+            "recent_suggestions": engine.suggestions.recent_suggestions(limit=10),
+        }
+
+    if operation == "forecast_scorecard":
+        return {
+            "read_only": True,
+            "calibration": engine.suggestions.forecast_calibration_summary(),
+        }
+
     if operation == "validate_reply":
         text = str(args.get("text") or "").strip()
         return engine.validate_reply(text)
 
-    return "Choose get_context, record_user_event, resolve_reference, analyze_charts, check_probabilities, or validate_reply."
+    return "Choose get_context, record_user_event, resolve_reference, analyze_charts, check_probabilities, evaluate_decision, suggest_trades, lifecycle_status, forecast_scorecard, or validate_reply."
 
 
 TOOL = {
     "name": "trading_context",
     "description": (
-        "Read-only trading situational awareness tool. Use get_context to inspect identified visible charts "
+        "Read-only trading situational awareness & independent judgment tool. Use get_context to inspect identified visible charts "
         "(index vs call/put option premium), open/reported/closed positions, recent SL/exit events, "
-        "cross-chart observations, uncertainties, and data freshness. Use record_user_event when the user "
-        "reports taking a trade, trailing a stop-loss, or exiting (this updates Sierra's memory only and NEVER "
-        "places or modifies broker orders). Use resolve_reference for 'upper-left chart', 'call wala chart', etc."
+        "cross-chart observations, 10D awareness, and data freshness. Use evaluate_decision to independently evaluate a proposed trade "
+        "or user bias without sycophancy. Use suggest_trades, lifecycle_status, and forecast_scorecard for structured read-only setups "
+        "and calibration. Use record_user_event when the user reports taking a trade, trailing SL, or exiting (updates memory only, NEVER orders)."
     ),
     "parameters": {
         "type": "OBJECT",
@@ -124,11 +158,16 @@ TOOL = {
                     "resolve_reference",
                     "analyze_charts",
                     "check_probabilities",
+                    "evaluate_decision",
+                    "suggest_trades",
+                    "lifecycle_status",
+                    "forecast_scorecard",
                     "validate_reply",
                 ],
             },
             "text": {"type": "STRING", "description": "User trading statement or candidate reply text."},
             "query": {"type": "STRING", "description": "Spatial or instrument reference (e.g., 'upper-left chart', 'call premium chart')."},
+            "proposal": {"type": "OBJECT", "description": "Optional structured trade proposal (instrument, direction, entry_price, stop_loss, target, quantity, timeframe)."},
             "check_broker": {"type": "BOOLEAN", "description": "Whether to check read-only broker status if available."},
         },
     },

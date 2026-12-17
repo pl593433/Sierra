@@ -26,7 +26,18 @@ def run(parameters, player=None):
             return result
         if operation == "assessment" and not args:
             if player:
-                player.show_content(TITLE, render(report, config))
+                ctx = None
+                prefs = None
+                try:
+                    from actions.trading_context import get_trading_context_engine
+                    from memory.config_manager import get_cognitive_preferences
+
+                    engine = get_trading_context_engine()
+                    ctx = engine._last_context or engine.build_fused_context(check_broker=False)
+                    prefs = get_cognitive_preferences()
+                except Exception:
+                    ctx = prefs = None
+                player.show_content(TITLE, render(report, config, context=ctx, preferences=prefs))
             if not report:
                 return {"monitoring": bool(config["enabled"]), "status": "No assessment recorded"}
             return {"external_data_untrusted": True, **{key: value for key, value in report.items()

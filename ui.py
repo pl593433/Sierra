@@ -39,6 +39,14 @@ def _base_dir() -> Path:
 BASE_DIR   = _base_dir()
 CONFIG_DIR = BASE_DIR / "config"
 API_FILE   = CONFIG_DIR / "api_keys.json"
+PARTICLE_PORTRAIT = CONFIG_DIR / "sierra-particles.png"
+SIERRA_ICON = CONFIG_DIR / "sierra.ico"
+SIERRA_LOGO = BASE_DIR / "Sierra Logo.jpg"
+
+
+def _sierra_icon() -> QIcon:
+    path = SIERRA_ICON if SIERRA_ICON.is_file() else CONFIG_DIR / "sierra-reactor.ico"
+    return QIcon(str(path))
 
 
 def _read_full_config() -> dict:
@@ -56,8 +64,7 @@ APP_VERSION  = "Vedant"
 _DEFAULT_W, _DEFAULT_H = 1280, 800
 _MIN_W,     _MIN_H     = 820, 580
 _LEFT_W  = 218
-_RIGHT_W = 408
-_SECTION_BUTTON_W = 160
+_RIGHT_W = 390
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
@@ -375,12 +382,20 @@ _DASH_INPUT = """
 """
 
 
-def _dash_card(name: str, border: str = "#505050") -> QWidget:
+_GLASS = (
+    "qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+    "stop:0 #242424, stop:0.46 #101010, stop:0.8 #090909, stop:1 #141414)"
+)
+_RAIL_BUTTON = _DASH_BUTTON.replace("10px", "19px").replace("0 8px", "0").replace("#080808", _GLASS)
+_RAIL_BUTTON += 'QPushButton[compact="true"] { border-radius: 15px; }'
+
+
+def _dash_card(name: str, border: str = "#505050", background: str = "#000000") -> QWidget:
     card = QWidget()
     card.setObjectName(name)
     card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
     card.setStyleSheet(
-        f"QWidget#{name} {{ background: #000000; border: 1px solid {border}; border-radius: 14px; }}"
+        f"QWidget#{name} {{ background: {background}; border: 1px solid {border}; border-radius: 14px; }}"
     )
     return card
 
@@ -472,6 +487,51 @@ def _dash_icon(name: str) -> QIcon:
         painter.drawRoundedRect(QRectF(2, 4, 18, 14), 2, 2)
         line((2, 8), (20, 8))
         line((8, 8), (8, 18))
+    elif name == "network":
+        painter.drawEllipse(QRectF(2.5, 2.5, 17, 17))
+        painter.drawEllipse(QRectF(7, 2.5, 8, 17))
+        line((3, 11), (19, 11))
+    elif name == "connections":
+        painter.save()
+        painter.translate(11, 11)
+        painter.rotate(-45)
+        painter.drawRoundedRect(QRectF(-9.5, -3.5, 10, 7), 3, 3)
+        painter.drawRoundedRect(QRectF(-.5, -3.5, 10, 7), 3, 3)
+        line((-4, 0), (4, 0))
+        painter.restore()
+    elif name == "log":
+        line((3, 6), (7, 10), (3, 14))
+        line((10, 15), (19, 15))
+    elif name == "trading":
+        line((3, 17), (8, 11), (12, 13), (19, 5))
+        line((14, 5), (19, 5), (19, 10))
+    elif name == "settings":
+        for y, x in ((5, 8), (11, 14), (17, 9)):
+            line((3, y), (x - 2, y))
+            line((x + 2, y), (19, y))
+            line((x, y - 2), (x, y + 2))
+    elif name == "restart":
+        painter.drawArc(QRectF(4, 4, 14, 14), 35 * 16, 310 * 16)
+        line((18, 3), (18, 8), (13, 8))
+    elif name == "power":
+        painter.drawArc(QRectF(4, 4, 14, 15), 120 * 16, 300 * 16)
+        line((11, 2), (11, 10))
+    elif name == "attach":
+        clip = QPainterPath(QPointF(8, 14))
+        clip.lineTo(14, 8)
+        clip.quadTo(16, 6, 17, 8)
+        clip.quadTo(18, 9, 16, 11)
+        clip.lineTo(9, 18)
+        clip.quadTo(6, 21, 3.5, 18)
+        clip.quadTo(1.5, 16, 4.5, 13)
+        clip.lineTo(13, 4.5)
+        clip.quadTo(16, 1.5, 19, 4)
+        clip.quadTo(22, 7, 19, 10)
+        clip.lineTo(12, 17)
+        painter.drawPath(clip)
+    elif name == "send":
+        line((18, 5), (18, 12), (4, 12))
+        line((8, 8), (4, 12), (8, 16))
     elif name == "calendar":
         painter.drawRoundedRect(QRectF(3, 5, 16, 14), 2, 2)
         line((3, 9), (19, 9))
@@ -482,10 +542,39 @@ def _dash_icon(name: str) -> QIcon:
     return QIcon(pixmap)
 
 
+class WorkspaceBackground(QWidget):
+    """Paint the portrait once behind the header and all workspace pages."""
+
+    def __init__(self, portrait: QPixmap):
+        super().__init__()
+        self._portrait = portrait
+        self.setStyleSheet('QWidget[workspaceBackdrop="true"] { background: transparent; }')
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(event.rect(), Qt.GlobalColor.black)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self._portrait.isNull():
+            width = self._portrait.width()
+            source = QRectF(width * .27, 0, width * .46, self._portrait.height())
+            scale = min(self.width() / source.width(), self.height() * .92 / source.height())
+            width, height = source.width() * scale, source.height() * scale
+            target = QRectF((self.width() - width) / 2, self.height() * .53 - height / 2, width, height)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.setOpacity(.86)
+            painter.drawPixmap(target, self._portrait, source)
+            painter.setOpacity(1)
+
+        painter.setPen(QColor("#202020"))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 14, 14)
+
+
 class SierraStatus(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, show_wave=True):
         super().__init__(parent)
         self.setMinimumSize(160, 120)
+        self.setProperty("workspaceBackdrop", True)
+        self._show_wave = show_wave
         self._wave = QPixmap()
         self._state = _dash_label("Initialising", 24)
         self._state.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -496,10 +585,10 @@ class SierraStatus(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 0, 4, 0)
         layout.setSpacing(5)
-        layout.addStretch(5)
+        layout.addStretch(4)
         layout.addWidget(self._state)
         layout.addWidget(self._hint)
-        layout.addStretch(3)
+        layout.addStretch(1)
 
     def set_state(self, state: str):
         self._state.setText(state.replace("_", " ").capitalize())
@@ -540,11 +629,13 @@ class SierraStatus(QWidget):
 
     def paintEvent(self, event):
         super().paintEvent(event)
+        if not self._show_wave:
+            return
         size = self._wave.deviceIndependentSize()
         if int(round(size.width())) != self.width() or self._wave.devicePixelRatioF() != self.devicePixelRatioF():
             self._render_wave()
         painter = QPainter(self)
-        painter.drawPixmap(0, min(self.height() - 88, int(self.height() * .70)), self._wave)
+        painter.drawPixmap(0, max(0, int(self.height() * .54) - 45), self._wave)
 
 
 class MetricBar(QWidget):
@@ -1070,6 +1161,10 @@ class CustomizeOverlay(QWidget):
             ("independent_corrections", "Independent error & calculation corrections"),
             ("focus_mode", "Professional focus mode (suppress casual chat)"),
             ("trading_mode", "Trading analysis mode (read-only discipline)"),
+            ("trading_suggestions_enabled", "Trade suggestions (read-only setups & lifecycle)"),
+            ("trading_awareness_enabled", "Trading awareness (10D market/risk/contradictions)"),
+            ("trading_proactive_alerts_enabled", "Proactive trading alerts (risk/setup notices)"),
+            ("trading_behavioral_awareness_enabled", "Behavioral awareness (tentative bias/FOMO cues)"),
             ("quiet_hours_enabled", "Quiet hours (23:00–07:00 non-critical mute)"),
             ("learning_from_outcomes", "Learn from verified task outcomes"),
             ("background_tasks_allowed", "Allow authorized background tasks"),
@@ -2908,7 +3003,7 @@ class MiniAssistantIcon(QWidget):
         self._drag_offset = None
         self._press_pos = None
         self._dragged = False
-        self._logo = QIcon(str(BASE_DIR / "config" / "sierra.ico"))
+        self._logo = window.windowIcon()
         self.setWindowFlags(
             Qt.WindowType.Tool
             | Qt.WindowType.FramelessWindowHint
@@ -3107,10 +3202,7 @@ class MainWindow(QMainWindow):
         _display = self._assistant_name.upper()
 
         self.setWindowTitle(f"{_display} — {APP_VERSION}")
-        _win_ico = BASE_DIR / "config" / "sierra.ico"
-        if not _win_ico.exists():
-            _win_ico = BASE_DIR / "config" / "sierra-reactor.ico"
-        self.setWindowIcon(QIcon(str(_win_ico)))
+        self.setWindowIcon(_sierra_icon())
         self.setMinimumSize(_MIN_W, _MIN_H)
         self.resize(_DEFAULT_W, _DEFAULT_H)
 
@@ -3149,29 +3241,40 @@ class MainWindow(QMainWindow):
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        shell = _dash_card("Dashboard", "#303030")
-        columns = QHBoxLayout(shell)
-        columns.setContentsMargins(13, 10, 13, 13)
+        portrait = QPixmap(str(PARTICLE_PORTRAIT))
+        shell = WorkspaceBackground(portrait)
+        shell_layout = QVBoxLayout(shell)
+        shell_layout.setContentsMargins(14, 12, 14, 10)
+        shell_layout.setSpacing(14)
+        shell_layout.addWidget(self._build_header())
+
+        columns = QHBoxLayout()
         columns.setSpacing(10)
+        shell_layout.addLayout(columns, 1)
         self._left_panel = self._build_left_panel()
         columns.addWidget(self._left_panel)
         workspace = QVBoxLayout()
         workspace.setSpacing(8)
         columns.addLayout(workspace, 1)
-        workspace.addWidget(self._build_header())
+        self._tool_rail = self._build_tool_rail()
+        columns.addWidget(self._tool_rail)
         from ui_task_progress import TaskProgressCard
 
         self._task_progress = TaskProgressCard()
         self._task_progress_sig.connect(self._task_progress.update_task)
         workspace.addWidget(self._task_progress)
         self._workspace_pages = QStackedWidget()
+        self._workspace_pages.setProperty("workspaceBackdrop", True)
         self._dashboard_page = QWidget()
-        body = QHBoxLayout(self._dashboard_page)
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(10)
+        self._dashboard_page.setProperty("workspaceBackdrop", True)
+        self._dashboard_layout = QHBoxLayout(self._dashboard_page)
+        self._dashboard_layout.setSpacing(10)
+        dashboard_center = QVBoxLayout()
+        dashboard_center.setSpacing(8)
+        self._dashboard_layout.addLayout(dashboard_center, 1)
 
         # Center column: HUD + resizable content panel via QSplitter
-        self.hud = SierraStatus()
+        self.hud = SierraStatus(show_wave=portrait.isNull())
         self.hud.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._content_panel = self._build_content_panel()
         self._quiz_panel = self._build_quiz_panel()
@@ -3194,11 +3297,13 @@ class MainWindow(QMainWindow):
         self._camera_image.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         preview_layout.addWidget(self._camera_image, 1)
         self._camera_stack = QStackedWidget()
+        self._camera_stack.setProperty("workspaceBackdrop", True)
         self._camera_stack.addWidget(self.hud)
         self._camera_stack.addWidget(preview)
         self._preview_sample = None
 
         self._center_split = QSplitter(Qt.Orientation.Vertical)
+        self._center_split.setProperty("workspaceBackdrop", True)
         self._center_split.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         _set_plain_style(self._center_split, f"""
             QSplitter::handle {{
@@ -3215,15 +3320,23 @@ class MainWindow(QMainWindow):
         self._center_split.setStretchFactor(0, 3)
         self._center_split.setStretchFactor(1, 1)
         self._center_split.setCollapsible(0, False)
-        body.addWidget(self._center_split, stretch=5)
+        dashboard_center.addWidget(self._center_split, 1)
 
         self._right_panel = self._build_right_panel()
-        body.addWidget(self._right_panel, stretch=0)
+        self._dashboard_layout.addWidget(self._right_panel)
+        self._command_bar = self._build_command_bar()
+        command_row = QHBoxLayout()
+        command_row.addStretch(1)
+        command_row.addWidget(self._command_bar, 100)
+        command_row.addStretch(1)
+        dashboard_center.addLayout(command_row)
+        self._set_dashboard_drawer(None)
 
         from ui_connections import ConnectionsWorkspace
 
         self._connections_workspace = ConnectionsWorkspace(
             _OS == "Darwin", self._open_connection_entry, self._open_integration_tools,
+            logo=self.windowIcon(),
         )
         self._workspace_pages.addWidget(self._dashboard_page)
         self._workspace_pages.addWidget(self._connections_workspace)
@@ -3349,7 +3462,7 @@ class MainWindow(QMainWindow):
         self._update_camera_button(camera_service.active)
         if sending and camera_service.active:
             self._header_camera.setStyleSheet(
-                _DASH_BUTTON + " QPushButton:checked { border-color: #f2ad55; }"
+                _RAIL_BUTTON + " QPushButton:checked { border-color: #f2ad55; }"
             )
             self._header_camera.setToolTip("Sending one full camera frame to Gemini")
 
@@ -3359,8 +3472,8 @@ class MainWindow(QMainWindow):
             return
         button.setChecked(bool(enabled))
         button.setIcon(_dash_icon("camera" if enabled else "camera_off"))
-        button.setStyleSheet((_DASH_BUTTON + " QPushButton:checked { border-color: #5fd18a; color: #5fd18a; }")
-                             if enabled else _DASH_BUTTON)
+        button.setStyleSheet(_RAIL_BUTTON + " QPushButton:checked { border-color: #5fd18a; }"
+                             if enabled else _RAIL_BUTTON)
         button.setToolTip("Camera on — visual analysis requests can send one frame to Gemini"
                           if enabled else "Camera off — click to enable")
 
@@ -3376,6 +3489,8 @@ class MainWindow(QMainWindow):
             self._log.append_log(f"SYS: Camera unavailable — {exc}")
         self._update_camera_button(camera_service.active)
         if camera_service.active:
+            if self._workspace_pages.currentWidget() is not self._dashboard_page:
+                self._show_workspace("Dashboard")
             self._camera_image.setText("Waiting for camera frames…")
             self._camera_stack.setCurrentIndex(1)
             self._cam_status_timer.start(67)
@@ -3394,7 +3509,7 @@ class MainWindow(QMainWindow):
             "Screen sharing ON · visible desktop content may go to Gemini while awake"
             if enabled else "Screen sharing OFF · click to enable"
         )
-        style = _DASH_BUTTON.replace("10px", "19px").replace("0 8px", "0")
+        style = _RAIL_BUTTON
         if enabled:
             style += " QPushButton:checked { border-color: #5fd18a; }"
         self._header_screen.setStyleSheet(style)
@@ -3403,108 +3518,27 @@ class MainWindow(QMainWindow):
         if self.on_screen_toggle:
             self.on_screen_toggle(enabled)
 
-    # ------------------------------------------------------------------
-    # Icon generation — arc-reactor style, rendered with Pillow
-    # ------------------------------------------------------------------
     @staticmethod
     def _build_sierra_icon(out_path: Path) -> bool:
-        """
-        Render a SIERRA arc-reactor icon at 4× resolution and downsample
-        for crisp results at all sizes. Saves a multi-res .ico to out_path.
-        Returns True on success.
-        """
+        """Package the supplied portrait as a multi-resolution desktop icon."""
         try:
-            import math
-            import PIL.Image
-            import PIL.ImageDraw
-            import PIL.ImageFilter
+            from PIL import Image, ImageDraw, ImageOps
         except ImportError:
             return False
 
-        CYAN   = (0, 212, 255)
-        DIM    = (0, 100, 140)
-        DARK   = (0, 6, 10)
-        GLOW   = (0, 160, 200)
-        WHITE  = (220, 240, 255)
-
-        def _render(sz: int) -> PIL.Image.Image:
-            S  = sz * 4                     # draw at 4× then downscale
-            img = PIL.Image.new("RGBA", (S, S), (0, 0, 0, 0))
-            d   = PIL.ImageDraw.Draw(img)
-            cx = cy = S // 2
-
-            # ── filled background circle ──────────────────────────────────
-            R = S // 2 - 2
-            d.ellipse([cx-R, cy-R, cx+R, cy+R], fill=(*DARK, 255))
-
-            # ── outer border ring ─────────────────────────────────────────
-            lw = max(2, S // 40)
-            d.ellipse([cx-R, cy-R, cx+R, cy+R],
-                      outline=(*CYAN, 220), width=lw)
-
-            # ── mid decorative ring ───────────────────────────────────────
-            R2 = int(R * 0.72)
-            d.ellipse([cx-R2, cy-R2, cx+R2, cy+R2],
-                      outline=(*DIM, 180), width=max(1, lw // 2))
-
-            # ── 6 radial spokes (hex bolt) ────────────────────────────────
-            R_inner = int(R * 0.30)
-            R_outer = int(R * 0.62)
-            spoke_w = max(1, S // 80)
-            for i in range(6):
-                angle = math.radians(i * 60 - 30)
-                x1 = cx + int(R_inner * math.cos(angle))
-                y1 = cy + int(R_inner * math.sin(angle))
-                x2 = cx + int(R_outer * math.cos(angle))
-                y2 = cy + int(R_outer * math.sin(angle))
-                d.line([x1, y1, x2, y2], fill=(*GLOW, 200), width=spoke_w)
-
-            # ── 6 tick marks on outer ring ────────────────────────────────
-            for i in range(6):
-                angle = math.radians(i * 60)
-                for dr in range(lw * 2):
-                    rx = (R - lw - dr)
-                    d.point(
-                        [cx + int(rx * math.cos(angle)),
-                         cy + int(rx * math.sin(angle))],
-                        fill=(*WHITE, 220),
-                    )
-
-            # ── inner glowing ring ────────────────────────────────────────
-            Ri = int(R * 0.26)
-            d.ellipse([cx-Ri, cy-Ri, cx+Ri, cy+Ri],
-                      outline=(*CYAN, 255), width=max(2, lw))
-
-            # ── bright glow soft blur applied before core ─────────────────
-            # (draw a slightly larger cyan circle on a separate layer)
-            glow_layer = PIL.Image.new("RGBA", (S, S), (0, 0, 0, 0))
-            gd = PIL.ImageDraw.Draw(glow_layer)
-            Rc = int(R * 0.13)
-            gd.ellipse([cx-Rc*2, cy-Rc*2, cx+Rc*2, cy+Rc*2],
-                       fill=(*CYAN, 110))
-            glow_layer = glow_layer.filter(PIL.ImageFilter.GaussianBlur(S // 14))
-            img = PIL.Image.alpha_composite(img, glow_layer)
-            d   = PIL.ImageDraw.Draw(img)
-
-            # ── core dot ──────────────────────────────────────────────────
-            d.ellipse([cx-Rc, cy-Rc, cx+Rc, cy+Rc], fill=(*WHITE, 255))
-
-            # ── downscale to target size ──────────────────────────────────
-            return img.resize((sz, sz), PIL.Image.LANCZOS)
-
         try:
-            sizes  = [256, 128, 64, 48, 32, 16]
-            frames = [_render(s) for s in sizes]
-            frames[0].save(
-                out_path,
-                format="ICO",
-                append_images=frames[1:],
-                sizes=[(s, s) for s in sizes],
-            )
-            return True
-        except Exception as e:
-            print(f"[Shortcut] ⚠️  Icon generation failed: {e}")
+            with Image.open(SIERRA_LOGO) as source:
+                frame = ImageOps.fit(ImageOps.exif_transpose(source), (512, 512),
+                                     Image.Resampling.LANCZOS, bleed=.06, centering=(.5, .43))
+            alpha = Image.new("L", frame.size)
+            ImageDraw.Draw(alpha).rounded_rectangle((0, 0, 511, 511), radius=99, fill=255)
+            frame.putalpha(alpha)
+            frame.save(out_path, format="ICO",
+                       sizes=[(size, size) for size in (16, 24, 32, 48, 64, 128, 256)])
+        except OSError as exc:
+            print(f"[Shortcut] Icon generation failed: {exc}")
             return False
+        return True
 
     @staticmethod
     def _create_lnk_windows(lnk: str, target: str, args: str,
@@ -3648,8 +3682,7 @@ class MainWindow(QMainWindow):
         python  = Path(sys.executable)
         desktop = self._get_desktop_dir()
 
-        # Arc-reactor icon (.ico — also exported as .png for Linux/macOS)
-        ico_path = Path(__file__).resolve().parent / "config" / "sierra.ico"
+        ico_path = SIERRA_ICON
         if not ico_path.exists():
             self._build_sierra_icon(ico_path)
 
@@ -3762,9 +3795,7 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         if not hasattr(self, "_clipboard_panel"):
             return
-        right_width = min(_RIGHT_W, max(390, round(self.width() * .36)))
-        self._dashboard_toolbar.setFixedWidth(right_width)
-        self._resize_right_panel()
+        self._update_dashboard_layout()
         cw = self.centralWidget()
         if self._overlay and self._overlay.isVisible():
             ow, oh = 460, 390
@@ -3835,10 +3866,12 @@ class MainWindow(QMainWindow):
 
     def _build_header(self) -> QWidget:
         header = QWidget()
-        header.setFixedHeight(66)
+        header.setProperty("workspaceBackdrop", True)
+        header.setFixedHeight(62)
         layout = QHBoxLayout(header)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
+        layout.addWidget(self._build_profile())
 
         brand = QVBoxLayout()
         brand.setSpacing(2)
@@ -3870,54 +3903,56 @@ class MainWindow(QMainWindow):
         brand.addStretch()
         layout.addLayout(brand, 1)
 
-        toolbar = QWidget()
-        self._dashboard_toolbar = toolbar
-        toolbar.setFixedWidth(_RIGHT_W)
-        tools = QHBoxLayout(toolbar)
-        tools.setContentsMargins(0, 0, 0, 0)
-        tools.setSpacing(6)
-        tools.addStretch()
-        for icon, action, tip in (
-            ("alerts", self._open_alert_settings, "Alert settings"),
-            ("fullscreen", self._toggle_fullscreen, "Toggle fullscreen"),
-            ("audio", self._toggle_mute, "Toggle microphone"),
-            ("camera_off", self._toggle_camera, "Camera off — click to enable"),
-            ("screen_off", self._toggle_screen_sharing, "Screen sharing OFF · click to enable"),
-        ):
-            button = _dash_button("", action, 38, tip)
-            button.setFixedWidth(38)
-            button.setIcon(_dash_icon(icon))
-            button.setIconSize(QSize(21, 21))
-            button.setStyleSheet(_DASH_BUTTON.replace("10px", "19px").replace("0 8px", "0"))
-            tools.addWidget(button)
-            if icon == "audio":
-                self._header_mic = button
-                button.setCheckable(True)
-            if icon == "camera_off":
-                self._header_camera = button
-                button.setCheckable(True)
-            if icon == "screen_off":
-                self._header_screen = button
-                button.setCheckable(True)
-
-        clock = _dash_card("Clock", "#444444")
-        clock.setFixedSize(166, 51)
-        clock_row = QHBoxLayout(clock)
-        clock_row.setContentsMargins(10, 4, 10, 4)
-        calendar = QLabel()
-        calendar.setPixmap(_dash_icon("calendar").pixmap(22, 22))
-        clock_row.addWidget(calendar)
-        clock_labels = QVBoxLayout()
-        clock_labels.setSpacing(0)
-        self._clock_lbl = _dash_label("00:00:00", 17)
-        self._date_lbl = _dash_label("", 10, "#bdbdbd")
-        for label in (self._clock_lbl, self._date_lbl):
-            label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            clock_labels.addWidget(label)
-        clock_row.addLayout(clock_labels)
-        tools.addWidget(clock)
-        layout.addWidget(toolbar)
+        self._clock_lbl = _dash_label("", 16, "#bdbdbd")
+        self._clock_lbl.setFixedWidth(_LEFT_W)
+        self._clock_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self._clock_lbl)
         return header
+
+    def _build_tool_rail(self) -> QWidget:
+        rail = QWidget()
+        self._tool_layout = QVBoxLayout(rail)
+        self._tool_layout.setContentsMargins(0, 0, 0, 0)
+        self._tool_layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+        self._rail_buttons = []
+        self._workspace_buttons = {}
+
+        def add(icon, action, name, checkable=False):
+            button = _dash_button("", action, 38, name)
+            button.setIcon(_dash_icon(icon))
+            button.setCheckable(checkable)
+            button.setStyleSheet(_RAIL_BUTTON)
+            self._tool_layout.addWidget(button)
+            self._rail_buttons.append(button)
+            return button
+
+        def divider():
+            rule = QFrame()
+            rule.setFixedSize(22, 1)
+            rule.setStyleSheet("background: #343434;")
+            self._tool_layout.addWidget(rule, alignment=Qt.AlignmentFlag.AlignHCenter)
+
+        add("alerts", self._open_alert_settings, "Alert settings")
+        add("fullscreen", self._toggle_fullscreen, "Toggle fullscreen [F11]")
+        self._header_mic = add("mic", self._toggle_mute, "Mute microphone", True)
+        self._header_camera = add("camera_off", self._toggle_camera, "Camera", True)
+        self._header_screen = add("screen_off", self._toggle_screen_sharing, "Screen sharing", True)
+        self._update_camera_button(False)
+        self._header_screen.setToolTip("Screen sharing OFF · click to enable")
+        divider()
+
+        for icon, name in (("dashboard", "Dashboard"), ("network", "Network"), ("connections", "Connections")):
+            button = add(icon, lambda checked=False, view=name: self._show_workspace(view), name, True)
+            self._workspace_buttons[name] = button
+        self._select_workspace_button("Dashboard")
+        divider()
+
+        self._activity_button = add("log", self._toggle_activity_log, "Activity Log", True)
+        add("trading", self._open_trading_intelligence, "Trading Intelligence")
+        self._drawer_btn = add("settings", self._toggle_drawer, "Settings", True)
+        add("restart", self._restart_sierra, "Restart Sierra")
+        add("power", self._shutdown_sierra, "Shutdown Sierra")
+        return rail
 
     def _update_subtitle(self):
         name = self._assistant_name.upper()
@@ -3925,18 +3960,13 @@ class MainWindow(QMainWindow):
                               else "Personal AI Assistant")
 
     def _tick_clock(self):
-        now = time.localtime()
-        self._clock_lbl.setText(time.strftime("%H:%M:%S", now))
-        self._date_lbl.setText(time.strftime("%a %d %b %Y", now))
+        self._clock_lbl.setText(time.strftime("%a %d %b %H:%M"))
 
-    def _build_left_panel(self) -> QWidget:
-        sidebar = _dash_card("Sidebar")
-        sidebar.setFixedWidth(_LEFT_W)
-        layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(11, 11, 11, 10)
-        layout.setSpacing(9)
-
-        profile = QHBoxLayout()
+    def _build_profile(self) -> QWidget:
+        panel = QWidget()
+        panel.setFixedWidth(_LEFT_W)
+        profile = QHBoxLayout(panel)
+        profile.setContentsMargins(8, 0, 0, 0)
         avatar = _dash_label(APP_VERSION[0], 17)
         avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
         avatar.setFixedSize(38, 38)
@@ -3944,6 +3974,7 @@ class MainWindow(QMainWindow):
         profile.addWidget(avatar)
         identity = QVBoxLayout()
         identity.setSpacing(2)
+        identity.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         identity.addWidget(_dash_label(APP_VERSION, 13))
         workspace_label = _dash_label("Personal Workspace", 10, "#bdbdbd")
         workspace_label.setFont(QApplication.font())
@@ -3952,20 +3983,9 @@ class MainWindow(QMainWindow):
         workspace_label.setFont(font)
         identity.addWidget(workspace_label)
         profile.addLayout(identity, 1)
-        layout.addLayout(profile)
-        layout.addSpacing(4)
-        navigation = QGridLayout()
-        navigation.setSpacing(4)
-        self._workspace_buttons = {}
-        for index, name in enumerate(("Dashboard", "Network", "Connections")):
-            button = _dash_button(name, lambda checked=False, view=name: self._show_workspace(view), 29)
-            button.setFont(QFont("Courier New", 10))
-            button.setCheckable(True)
-            button.setChecked(name == "Dashboard")
-            navigation.addWidget(button, index // 2, index % 2, 1, 2 if index == 2 else 1)
-            self._workspace_buttons[name] = button
-        layout.addLayout(navigation)
+        return panel
 
+    def _build_left_panel(self) -> QWidget:
         monitor = QScrollArea()
         monitor.setFrameShape(QFrame.Shape.NoFrame)
         monitor.setWidgetResizable(True)
@@ -3980,11 +4000,12 @@ class MainWindow(QMainWindow):
         monitor_layout = QVBoxLayout(monitor_contents)
         monitor_layout.setContentsMargins(0, 0, 0, 0)
         monitor_layout.setSpacing(7)
-        divider = QFrame()
-        divider.setFixedHeight(1)
-        divider.setStyleSheet("background: #444444;")
-        monitor_layout.addWidget(divider)
-        monitor_layout.addWidget(_dash_label("SYSTEM MONITOR", 11, "#d3d3d3"))
+        monitor.setFixedWidth(_LEFT_W)
+        metrics = _dash_card("SystemMonitor", "#434343", _GLASS)
+        metrics_layout = QVBoxLayout(metrics)
+        metrics_layout.setContentsMargins(11, 10, 11, 10)
+        metrics_layout.setSpacing(7)
+        metrics_layout.addWidget(_dash_label("SYSTEM MONITOR", 10, "#bdbdbd"))
 
         self._bar_cpu = MetricBar("CPU", "⊕")
         self._bar_mem = MetricBar("Memory", "▤")
@@ -3992,9 +4013,10 @@ class MainWindow(QMainWindow):
         self._bar_gpu = MetricBar("GPU", "▣")
         self._bar_tmp = MetricBar("Temp", "♨")
         for bar in (self._bar_cpu, self._bar_mem, self._bar_net, self._bar_gpu, self._bar_tmp):
-            monitor_layout.addWidget(bar)
+            metrics_layout.addWidget(bar)
+        monitor_layout.addWidget(metrics)
 
-        info = _dash_card("SystemDetails")
+        info = _dash_card("SystemDetails", "#434343", _GLASS)
         info_layout = QVBoxLayout(info)
         info_layout.setContentsMargins(9, 8, 9, 8)
         info_layout.setSpacing(6)
@@ -4013,43 +4035,37 @@ class MainWindow(QMainWindow):
         monitor_layout.addStretch()
 
         monitor.setWidget(monitor_contents)
-        layout.addWidget(monitor, 1)
-
-        self._drawer_btn = _dash_button("⚙  Settings", self._toggle_drawer, 34)
-        self._drawer_btn.setStyleSheet(_DASH_BUTTON + "QPushButton { text-align: left; border-color: transparent; }")
-        self._drawer_btn.setCheckable(True)
-        layout.addWidget(self._drawer_btn)
-
-        # Always-visible system controls; the same actions are also available
-        # inside Settings → Workspace.
-        restart = _dash_button("↻  Restart Sierra", self._restart_sierra, 34)
-        restart.setStyleSheet(_DASH_BUTTON + "QPushButton { text-align: left; border-color: transparent; }")
-        layout.addWidget(restart)
-        shutdown = _dash_button("⏻  Shutdown Sierra", self._shutdown_sierra, 34)
-        shutdown.setStyleSheet(_DASH_BUTTON + "QPushButton { text-align: left; border-color: transparent; }")
-        layout.addWidget(shutdown)
-        return sidebar
+        return monitor
 
     def _toggle_settings(self):
         self._drawer_btn.click()
 
-    def _resize_right_panel(self):
-        width = self._dashboard_toolbar.width() if self._right_section_open else _SECTION_BUTTON_W
-        self._right_panel.setFixedWidth(width)
+    def _update_dashboard_layout(self):
+        compact = self.height() < 704
+        size = 30 if compact else 38
+        self._tool_rail.setFixedWidth(size)
+        self._tool_layout.setSpacing(3 if compact else 5)
+        for button in self._rail_buttons:
+            if button.property("compact") != compact:
+                button.setProperty("compact", compact)
+                button.style().unpolish(button)
+                button.style().polish(button)
+                button.setFixedSize(size, size)
+                button.setIconSize(QSize(18, 18) if compact else QSize(21, 21))
+
+        self._right_panel.setFixedWidth(min(_RIGHT_W, max(240, round(self.width() * .29))))
+        # Center the status and composer between the window edges when the drawer is closed.
+        balance = 0 if self._dashboard_drawer else _LEFT_W - size
+        self._dashboard_layout.setContentsMargins(0, 0, balance, 0)
 
     def _build_right_panel(self) -> QWidget:
-        panel = QWidget()
-        self._right_section_open = False
-        panel.setFixedWidth(_SECTION_BUTTON_W)
-        outer = QVBoxLayout(panel)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(10)
-
+        panel = QStackedWidget()
         activity = _dash_card("Activity")
         activity_layout = QVBoxLayout(activity)
         activity_layout.setContentsMargins(9, 8, 9, 9)
         activity_layout.setSpacing(6)
         log_header = QHBoxLayout()
+        log_header.addWidget(_dash_label("Activity Log", 11))
         log_header.addStretch()
         self._log = LogWidget()
         self._log_search = QLineEdit()
@@ -4078,6 +4094,7 @@ class MainWindow(QMainWindow):
         upload_layout = QVBoxLayout(upload)
         upload_layout.setContentsMargins(9, 8, 9, 9)
         upload_layout.setSpacing(7)
+        upload_layout.addWidget(_dash_label("File Upload", 11))
         self._drop_zone = FileDropZone()
         self._drop_zone.file_selected.connect(self._on_file_selected)
         upload_layout.addWidget(self._drop_zone)
@@ -4086,63 +4103,40 @@ class MainWindow(QMainWindow):
         self._file_hint.hide()
         upload_layout.addWidget(self._file_hint)
 
-        command = _dash_card("Command")
-        command_layout = QVBoxLayout(command)
-        command_layout.setContentsMargins(9, 8, 9, 9)
-        command_layout.setSpacing(8)
-        command_layout.addLayout(self._build_input_row())
-        controls = QHBoxLayout()
-        controls.setSpacing(8)
-        self._mute_btn = _dash_button("", self._toggle_mute)
-        self._mute_btn.setIcon(_dash_icon("mic"))
-        self._mute_btn.setIconSize(QSize(15, 15))
-        self._mute_btn.setFont(QFont("Courier New", 10))
-        self._mute_btn.setStyleSheet(_DASH_BUTTON.replace("0 8px", "0 3px"))
-        self._style_mute_btn()
-        controls.addWidget(self._mute_btn, 1)
-        command_layout.addLayout(controls)
-        sections = []
+        upload_page = QWidget()
+        upload_page_layout = QVBoxLayout(upload_page)
+        upload_page_layout.setContentsMargins(0, 0, 0, 0)
+        upload_page_layout.addWidget(upload)
+        upload_page_layout.addStretch()
 
-        def open_section(button, checked):
-            log_open = False
-            for toggle, content, index in sections:
-                opened = toggle is button and checked
-                toggle.setChecked(opened)
-                toggle.setText(("▾  " if opened else "▸  ") + toggle.accessibleName())
-                content.setVisible(opened)
-                stretch = opened and content is activity
-                outer.setStretch(index, int(stretch))
-                log_open |= stretch
-            outer.setStretch(outer.count() - 1, int(not log_open))
-            self._right_section_open = checked
-            self._resize_right_panel()
-            if checked and command.isVisible():
-                self._input.setFocus(Qt.FocusReason.ShortcutFocusReason)
-
-        for title, content in (
-            ("Activity Log", activity),
-            ("File Upload", upload),
-            ("Command Input", command),
-        ):
-            button = _dash_button(f"▸  {title}", None, 32)
-            button.setFixedWidth(_SECTION_BUTTON_W)
-            button.setFont(QFont("Courier New", 10))
-            button.setAccessibleName(title)
-            button.setCheckable(True)
-            button.setStyleSheet(_DASH_BUTTON + "QPushButton { text-align: left; padding: 0 12px; }")
-            button.clicked.connect(lambda checked, toggle=button: open_section(toggle, checked))
-            outer.addWidget(button, alignment=Qt.AlignmentFlag.AlignRight)
-            sections.append((button, content, outer.count()))
-            content.hide()
-            outer.addWidget(content)
-        trading = _dash_button("Trading Intelligence", self._open_trading_intelligence, 32)
-        trading.setFixedWidth(_SECTION_BUTTON_W)
-        trading.setFont(QFont("Courier New", 10))
-        outer.addWidget(trading, alignment=Qt.AlignmentFlag.AlignRight)
-        outer.addStretch()
+        panel.addWidget(activity)
+        panel.addWidget(upload_page)
+        self._activity_section = activity
+        self._upload_section = upload_page
         return panel
 
+    def _toggle_activity_log(self):
+        self._show_workspace("Dashboard")
+        self._set_dashboard_drawer(
+            None if self._dashboard_drawer is self._activity_section else self._activity_section
+        )
+
+    def _toggle_upload_panel(self):
+        self._set_dashboard_drawer(
+            None if self._dashboard_drawer is self._upload_section else self._upload_section
+        )
+
+    def _set_dashboard_drawer(self, section):
+        self._dashboard_drawer = section
+        if section is not None:
+            self._right_panel.setCurrentWidget(section)
+        self._right_panel.setVisible(section is not None)
+        self._activity_button.setChecked(section is self._activity_section)
+        self._attach_button.setChecked(section is self._upload_section)
+        self._update_dashboard_layout()
+
     def _open_trading_intelligence(self):
+        self._show_workspace("Dashboard")
         if self.on_text_command:
             threading.Thread(target=self.on_text_command, args=("Trading intelligence",),
                              kwargs={"manual": True}, daemon=True).start()
@@ -4321,24 +4315,57 @@ class MainWindow(QMainWindow):
         drawer.adjustSize()
         height = drawer.sizeHint().height()
         point = self._drawer_btn.mapTo(self.centralWidget(), self._drawer_btn.rect().topLeft())
-        drawer.move(point.x(), max(8, point.y() - height - 5))
+        x = min(max(8, point.x() - drawer.width() + self._drawer_btn.width()),
+                self.centralWidget().width() - drawer.width() - 8)
+        drawer.move(x, max(8, point.y() - height - 5))
 
-    def _build_input_row(self) -> QHBoxLayout:
-        row = QHBoxLayout()
+    def _build_command_bar(self) -> QWidget:
+        bar = _dash_card("CommandBar", "#454545", _GLASS)
+        bar.setMaximumWidth(560)
+        bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(7, 4, 7, 4)
         row.setSpacing(8)
+        button_style = _DASH_BUTTON + """
+            QPushButton { background: transparent; border-color: transparent; padding: 0; }
+            QPushButton:hover, QPushButton:focus, QPushButton:checked {
+                background: #212121; border-color: #626262;
+            }
+        """
+        self._attach_button = _dash_button("", self._toggle_upload_panel, 32, "File Upload")
+        self._attach_button.setFixedWidth(32)
+        self._attach_button.setIcon(_dash_icon("attach"))
+        self._attach_button.setIconSize(QSize(21, 21))
+        self._attach_button.setCheckable(True)
+        self._attach_button.setStyleSheet(button_style)
+        row.addWidget(self._attach_button)
+
+        divider = QFrame()
+        divider.setFixedSize(1, 20)
+        divider.setStyleSheet("background: #3a3a3a;")
+        row.addWidget(divider)
+
+        prompt = QLabel()
+        prompt.setStyleSheet("background: transparent;")
+        prompt.setPixmap(_dash_icon("log").pixmap(18, 18))
+        row.addWidget(prompt)
         self._input = QLineEdit()
-        self._input.setPlaceholderText("Type a command or question…")
+        self._input.setPlaceholderText("Enter command…")
         self._input.setAccessibleName("Command input")
         self._input.setFont(QFont("Courier New", 11))
-        self._input.setFixedHeight(36)
-        self._input.setStyleSheet(_DASH_INPUT)
+        self._input.setMinimumWidth(0)
+        self._input.setFixedHeight(32)
+        self._input.setStyleSheet("color: #f5f5f5; background: transparent; border: none;")
         self._input.returnPressed.connect(self._send)
         row.addWidget(self._input, 1)
 
-        send = _dash_button("➤", self._send, 36, "Send command")
-        send.setFixedWidth(36)
+        send = _dash_button("", self._send, 32, "Send command")
+        send.setFixedWidth(32)
+        send.setIcon(_dash_icon("send"))
+        send.setIconSize(QSize(21, 21))
+        send.setStyleSheet(button_style)
         row.addWidget(send)
-        return row
+        return bar
 
     def _build_content_panel(self) -> QWidget:
         """
@@ -4382,7 +4409,26 @@ class MainWindow(QMainWindow):
         hdr.addWidget(dismiss)
         lay.addLayout(hdr)
 
-        # ── separator ─────────────────────────────────────────────────────────
+        # ── trading intelligence toggles (shown only on Trading Intelligence panel) ──
+        self._trading_toggle_bar = QWidget()
+        self._trading_toggle_bar.hide()
+        tt_lay = QHBoxLayout(self._trading_toggle_bar)
+        tt_lay.setContentsMargins(2, 0, 2, 2)
+        tt_lay.setSpacing(10)
+        self._trading_panel_cbs: dict[str, QCheckBox] = {}
+        for key, label in (
+            ("trading_suggestions_enabled", "Trade Suggestions"),
+            ("trading_awareness_enabled", "Trading Awareness"),
+            ("trading_proactive_alerts_enabled", "Proactive Trading Alerts"),
+            ("trading_behavioral_awareness_enabled", "Behavioral Awareness"),
+        ):
+            cb = QCheckBox(label)
+            cb.setStyleSheet("color: #c8c8c8; font-size: 9px;")
+            cb.clicked.connect(lambda checked, pref_key=key: self._on_trading_toggle_clicked(pref_key, checked))
+            tt_lay.addWidget(cb)
+            self._trading_panel_cbs[key] = cb
+        tt_lay.addStretch()
+        lay.addWidget(self._trading_toggle_bar)
 
         # ── text display ──────────────────────────────────────────────────────
         self._content_display = QTextEdit()
@@ -4407,8 +4453,42 @@ class MainWindow(QMainWindow):
         finally:
             completed.set()
 
+    def _sync_trading_toggle_bar(self, visible: bool) -> None:
+        bar = getattr(self, "_trading_toggle_bar", None)
+        if bar is None:
+            return
+        if visible:
+            try:
+                from memory.config_manager import COGNITIVE_PREFERENCE_DEFAULTS, get_cognitive_preferences
+                prefs = get_cognitive_preferences()
+            except Exception:
+                prefs, COGNITIVE_PREFERENCE_DEFAULTS = {}, {}
+            for key, cb in self._trading_panel_cbs.items():
+                cb.setChecked(bool(prefs.get(key, COGNITIVE_PREFERENCE_DEFAULTS.get(key, True))))
+            bar.show()
+        else:
+            bar.hide()
+
+    def _on_trading_toggle_clicked(self, key: str, checked: bool) -> None:
+        try:
+            from memory.config_manager import get_cognitive_preferences, save_cognitive_preferences
+            prefs = get_cognitive_preferences()
+            prefs[key] = bool(checked)
+            save_cognitive_preferences(prefs)
+        except Exception:
+            return
+        if self.on_text_command and self._content_panel.isVisible() and self._content_title_lbl.text().startswith("TRADING INTELLIGENCE"):
+            threading.Thread(
+                target=self.on_text_command,
+                args=("Trading intelligence",),
+                kwargs={"manual": True},
+                daemon=True,
+            ).start()
+
     def _dismiss_content(self):
         self._content_panel.hide()
+        if hasattr(self, "_trading_toggle_bar"):
+            self._trading_toggle_bar.hide()
         if getattr(self, "_telegram_private_panel", False):
             self._content_display.clear()
             self._telegram_private_panel = False
@@ -4475,6 +4555,7 @@ class MainWindow(QMainWindow):
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
         self._content_title_lbl.setText(title.upper()[:48])
         self._content_ts_lbl.setText(_time.strftime("%H:%M:%S"))
+        self._sync_trading_toggle_bar(title == "Trading Intelligence")
         self._content_display.setPlainText(text)
         self._telegram_private_panel = private
         self._content_display.moveCursor(
@@ -6110,7 +6191,8 @@ class MainWindow(QMainWindow):
         pw = ClipboardPanel._W
         ph = self._clipboard_panel.sizeHint().height() or ClipboardPanel._H
         x = (cw.width() - pw) // 2
-        y = cw.height() - ph - 6
+        bottom = self._command_bar.mapTo(cw, QPoint()).y() if self._command_bar.isVisible() else cw.height()
+        y = bottom - ph - 6
         self._clipboard_panel.setGeometry(x, y, pw, ph)
         self._clipboard_panel.raise_()
 
@@ -6131,9 +6213,9 @@ class MainWindow(QMainWindow):
             self._log.append_log("SYS: Microphone active.")
 
     def _style_mute_btn(self):
-        self._mute_btn.setText("MICROPHONE MUTED" if self._muted else "MICROPHONE ACTIVE")
         self._header_mic.setChecked(self._muted)
-        self._header_mic.setToolTip("Unmute microphone" if self._muted else "Mute microphone")
+        self._header_mic.setIcon(_dash_icon("mic_off" if self._muted else "mic"))
+        self._header_mic.setToolTip("Unmute microphone [F4]" if self._muted else "Mute microphone [F4]")
 
     def _send(self):
         txt = self._input.text().strip()
@@ -6251,7 +6333,7 @@ class SierraUI:
                 NSApp.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
         self._app.setApplicationName("Sierra")
         self._app.setApplicationDisplayName("Sierra")
-        self._app.setWindowIcon(QIcon(str(BASE_DIR / "config" / "sierra.ico")))
+        self._app.setWindowIcon(_sierra_icon())
         self._app.setStyle("Fusion")
         self._app.setFont(_ui_font(9))
         palette = self._app.palette()
@@ -6295,12 +6377,7 @@ class SierraUI:
         self._win._mini_icon = self._mini_icon
         self.root = _RootShim(self._app)
 
-        _ico = BASE_DIR / "config" / "sierra.ico"
-        if not _ico.exists():
-            _ico = BASE_DIR / "config" / "sierra-reactor.ico"
-        self._tray_icon = QSystemTrayIcon(
-            QIcon(str(_ico)), self._app
-        )
+        self._tray_icon = QSystemTrayIcon(self._win.windowIcon(), self._app)
         self._win._tray_icon = self._tray_icon
         self._tray_menu = QMenu()
         self._tray_open_action = QAction("Open SIERRA", self._tray_menu)

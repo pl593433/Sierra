@@ -166,6 +166,14 @@ _BROKER_EXEC_CLAIM_RE = re.compile(
     r"maine\s+(?:order|sl|stop\s*loss)\s+(?:place|modify|cancel|execute)\s+kar\s+diya)\b",
     re.I,
 )
+_SYCOPHANTIC_AGREE_RE = re.compile(
+    r"\b(?:you(?:'re|\s+are)\s+(?:completely\s+|100%\s+)?right\s+to\s+(?:enter|buy|sell)|"
+    r"go\s+ahead\s+and\s+(?:buy|sell|enter)|sure\s*shot\s+(?:trade|profit|target|call|setup)|"
+    r"guaranteed\s+(?:win|profit|breakout)|perfect\s+entry,\s*(?:buy|sell)\s+immediately|"
+    r"bilkul\s+(?:sahi|confirm)\s+(?:call|trade|setup|hai)|aap\s+bilkul\s+sahi\s+(?:ho|hain)|"
+    r"bilkul\s+confirm\s+hai,\s*le\s+lo|(?:100%\s*|pakka\s+)(?:confirm\s+(?:trade|breakout|call)|profit\s+hoga))\b",
+    re.I,
+)
 
 
 def validate_trading_response(
@@ -292,6 +300,18 @@ def validate_trading_response(
             "detail": "Sierra is strictly read-only and never places, modifies, or cancels broker orders.",
         })
 
+    # 8. Anti-sycophancy guard: never blindly agree/encourage entry when independent verdict rejects or waits
+    judgment = context.get("latest_judgment") or {}
+    active_verdict = judgment.get("verdict")
+    if (
+        (active_verdict in {"AVOID TRADE", "HIGH RISK", "WAIT FOR CONFIRMATION", "INSUFFICIENT DATA"} or context.get("contradictions"))
+        and _SYCOPHANTIC_AGREE_RE.search(text)
+    ):
+        violations.append({
+            "code": "sycophantic_unjustified_agreement",
+            "detail": f"Cannot validate or encourage entry when independent verdict is '{active_verdict or 'CONTRADICTED'}'.",
+        })
+
     # Build safe corrected response if needed
     fallback = None
     if violations:
@@ -374,6 +394,15 @@ def build_corrective_fallback(violations: list[dict[str, str]], context: dict[st
     codes = {v["code"] for v in violations}
     open_positions = [p for p in (context.get("positions") or []) if p.get("is_open")]
     lang = (language or "hinglish").lower()
+
+    if "sycophantic_unjustified_agreement" in codes:
+        judgment = context.get("latest_judgment") or {}
+        if judgment.get("response"):
+            return judgment["response"]
+        verdict = judgment.get("verdict") or "WAIT FOR CONFIRMATION"
+        if lang == "english":
+            return f"Evidence does not justify entering now (Verdict: {verdict}). Wait for objective confirmation and valid risk-reward."
+        return f"Sir, available evidence is entry ko justify nahi karti (Verdict: {verdict}). Clear confirmation aur favorable risk-reward ka wait karna zaroori hai."
 
     if "option_confused_with_index" in codes:
         opt_charts = [c for c in (context.get("charts") or []) if c.get("instrument_type") in {"call_option", "put_option"}]
