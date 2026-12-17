@@ -7,6 +7,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from tests._ci_stubs import ensure_main_imports_available
+
+ensure_main_imports_available()
 import main
 from core import agent_orchestration, gemini, instant_commands, runtime_events, runtime_metrics
 
@@ -118,13 +121,25 @@ class RuntimeEndToEndTests(unittest.TestCase):
         # Clear test isolation env vars in a clean non-test subprocess importing main
         # (even though pyparsing/httplib2 imports unittest internally).
         clean_env = {k: v for k, v in os.environ.items() if not k.startswith("SIERRA_") and k != "PYTEST_CURRENT_TEST"}
-        clean_env["PYTHONPATH"] = str(Path(main.__file__).resolve().parent)
+        repo_root = str(Path(main.__file__).resolve().parent)
+        extra_pythonpath = os.environ.get("PYTHONPATH", "")
+        if ensure_main_imports_available():
+            tests_dir = str(Path(__file__).resolve().parent)
+            parts = [repo_root, tests_dir]
+            prefix = "import unittest, _ci_stubs; _ci_stubs.ensure_main_imports_available(); "
+        else:
+            parts = [repo_root]
+            prefix = ""
+        if extra_pythonpath:
+            parts.append(extra_pythonpath)
+        clean_env["PYTHONPATH"] = os.pathsep.join(parts)
         clean_env["QT_QPA_PLATFORM"] = "offscreen"
         code = (
-            "import sys, main; from core._test_isolation import is_test_process; "
-            "assert 'unittest' in sys.modules; "
-            "assert not is_test_process(); "
-            "assert str(main.API_CONFIG_PATH).endswith('/config/api_keys.json')"
+            prefix
+            + "import sys, main; from core._test_isolation import is_test_process; "
+            + "assert 'unittest' in sys.modules; "
+            + "assert not is_test_process(); "
+            + "assert str(main.API_CONFIG_PATH).endswith('/config/api_keys.json')"
         )
         proc = subprocess.run([sys.executable, "-c", code], env=clean_env, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)

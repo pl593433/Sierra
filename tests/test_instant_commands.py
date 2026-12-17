@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from core import instant_commands
+from tests._ci_stubs import ensure_main_imports_available
 
 
 class InstantCommandTests(unittest.TestCase):
@@ -39,6 +40,7 @@ class InstantCommandTests(unittest.TestCase):
         queue.command.assert_not_called()
 
     def test_typed_entry_uses_existing_wake_and_confirmation_gates(self):
+        ensure_main_imports_available()
         import main
 
         owner = main.SierraLive.__new__(main.SierraLive)
@@ -76,6 +78,7 @@ class InstantCommandTests(unittest.TestCase):
             cloud.assert_not_called()
 
     def test_public_request_does_not_route_camera_text_to_camera(self):
+        ensure_main_imports_available()
         import main
 
         owner = main.SierraLive.__new__(main.SierraLive)

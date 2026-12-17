@@ -184,6 +184,9 @@ class OrchestratorTests(unittest.TestCase):
 
 class CommandEntryTests(unittest.TestCase):
     def test_only_direct_awake_command_reaches_agents_and_confirmation_blocks_it(self):
+        from tests._ci_stubs import ensure_main_imports_available
+
+        ensure_main_imports_available()
         import main
 
         owner = main.SierraLive.__new__(main.SierraLive)
