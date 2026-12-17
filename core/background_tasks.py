@@ -8,8 +8,11 @@ from threading import Condition, Thread
 import time
 from typing import Callable
 
+from core import runtime_metrics
+from core.runtime_events import Event, EventKind
+
 LONG_JOB_KINDS = frozenset({
-    "asde", "web_search", "workflow_run", "skill_ingestion", "vscode_development", "prog_intelligence",
+    "asde", "web_search", "workflow_run", "agent_run", "skill_ingestion", "vscode_development", "prog_intelligence",
 })
 
 
@@ -69,6 +72,7 @@ class Job:
     budget: float | None = None
     intent: str | None = None
     percent: int = 0
+    correlation: str | None = None
 
 
 _current_task = ContextVar("sierra_background_checkpoint", default=None)
@@ -122,11 +126,12 @@ def _completion(result):
 
 
 class BackgroundTasks:
-    def __init__(self, notify: Callable[[Job], None], observe=None, progress=None, *, progress_kinds=None):
+    def __init__(self, notify: Callable[[Job], None], observe=None, progress=None, *, progress_kinds=None, events=None):
         self._notify = notify
         self._observe = observe
         self._progress_observer = progress
         self._progress_kinds = progress_kinds
+        self._events = events
         self._condition = Condition()
         self._ids = count(1)
         self._jobs = {}
@@ -141,6 +146,8 @@ class BackgroundTasks:
                 pass  # A closed UI must not affect a running task.
 
     def _changed(self, job):
+        if self._events is not None:
+            self._events.publish(Event(EventKind.TASK, job.correlation or f"task-{job.id}", job.status))
         if self._reports_progress(job):
             self._publish(job)
         if self._observe is not None:
@@ -182,25 +189,32 @@ class BackgroundTasks:
 
     def submit(self, kind, title, work, *, lane="default", priority=0, delay=0,
                dependencies=(), timeout=None, intent=None):
+        _, message = self.enqueue(kind, title, work, lane=lane, priority=priority, delay=delay,
+                                  dependencies=dependencies, timeout=timeout, intent=intent)
+        return message
+
+    def enqueue(self, kind, title, work, *, lane="default", priority=0, delay=0,
+                dependencies=(), timeout=None, intent=None, correlation=None):
+        """Queue work and return its numeric identifier with the existing status text."""
         with self._condition:
             if intent and any(job.lane == lane and job.intent == intent and job.status in ACTIVE
                               for job in self._jobs.values()):
-                return "An identical background task is already active."
+                return None, "An identical background task is already active."
             if sum(job.status in ACTIVE for job in self._jobs.values()) >= 8:
-                return "The background queue is full. Check the tasks already running."
+                return None, "The background queue is full. Check the tasks already running."
             if any(identifier not in self._jobs for identifier in dependencies):
-                return "An identified dependency is no longer available."
+                return None, "An identified dependency is no longer available."
             while len(self._jobs) >= 24:
                 referenced = {identifier for job in self._jobs.values() if job.status in ACTIVE
                               for identifier in job.dependencies} | set(dependencies)
                 oldest = next((i for i, job in self._jobs.items()
                                if job.status not in ACTIVE and i not in referenced), None)
                 if oldest is None:
-                    return "The background task history is full."
+                    return None, "The background task history is full."
                 del self._jobs[oldest]
             job = Job(next(self._ids), kind, title, lane=lane, priority=priority,
                       ready_at=time.monotonic() + max(0, delay),
-                      dependencies=tuple(dependencies), budget=timeout, intent=intent)
+                      dependencies=tuple(dependencies), budget=timeout, intent=intent, correlation=correlation)
             self._jobs[job.id] = job
             self._queued[job.id] = work
             self._changed(job)
@@ -208,7 +222,7 @@ class BackgroundTasks:
                 self._workers.add(lane)
                 Thread(target=self._run, args=(lane,), name=f"SierraBackground-{lane}", daemon=True).start()
             self._condition.notify_all()
-            return f"Task {job.id} queued: {title}. Sierra can take another command."
+            return job.id, f"Task {job.id} queued: {title}. Sierra can take another command."
 
     def task_state(self, task_id):
         """Return a task's current state without exposing its work or result."""
@@ -232,7 +246,7 @@ class BackgroundTasks:
             if job is None:
                 return "No matching background task."
             if action == "status":
-                summary = job.result.splitlines()[0][:220] if job.result else ""
+                summary = job.result.strip().splitlines()[0][:220] if job.result.strip() else ""
                 return self._describe(job) + (f"\n{summary}" if summary else "")
             if action == "pause":
                 if job.status != "queued":
@@ -302,6 +316,7 @@ class BackgroundTasks:
                 job, work = self._take(lane)
             if job is None:
                 return
+            started = time.monotonic()
             token = _current_task.set(lambda stage, final, percent: self._progress(job, stage, final, percent))
             try:
                 result = work()
@@ -321,9 +336,16 @@ class BackgroundTasks:
             with self._condition:
                 if job.status == "cancelling":
                     result, status = "", "cancelled"
-                job.result = result
+                elif (status == "done" and job.deadline is not None and not job.committing
+                      and time.monotonic() >= job.deadline):
+                    result, status = "Task returned after its deadline. Verify any effects before retrying.", "incomplete"
+                if isinstance(result, dict):
+                    result = result.get("message") or result.get("result")
+                job.result = result if isinstance(result, str) else ""
                 self._finish_progress(job, status, notify_awareness=True)
                 self._condition.notify_all()
+            metric = runtime_metrics.Metric.TASK_DONE if status == "done" else runtime_metrics.Metric.TASK_UNFINISHED
+            runtime_metrics.record(metric, time.monotonic() - started)
             try:
                 self._notify(job)
             except Exception:
@@ -356,3 +378,6 @@ class BackgroundTasks:
                 job.percent = max(job.percent, min(99, percent))
             if (job.stage, job.percent) != old and self._reports_progress(job):
                 self._publish(job)
+                if self._events is not None:
+                    self._events.publish(Event(EventKind.PROGRESS, job.correlation or f"task-{job.id}",
+                                               job.status, "queue", job.percent))

@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sys
 import time
@@ -9,9 +10,12 @@ def get_base_dir() -> Path:
         return Path(sys.executable).parent
     return Path(__file__).resolve().parent.parent
 
+from core._test_isolation import bootstrap_if_testing
+
+bootstrap_if_testing()
 BASE_DIR    = get_base_dir()
 CONFIG_DIR  = BASE_DIR / "config"
-CONFIG_FILE = CONFIG_DIR / "api_keys.json"
+CONFIG_FILE = Path(os.environ["SIERRA_CONFIG_FILE"]) if os.environ.get("SIERRA_CONFIG_FILE") else (CONFIG_DIR / "api_keys.json")
 
 def ensure_config_dir() -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)

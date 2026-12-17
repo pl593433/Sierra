@@ -337,23 +337,34 @@ def format_memory_for_prompt(memory: dict | None) -> str:
 
 # ── Recall ────────────────────────────────────────────────────────────────────
 
+_SEARCH_STOPWORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "about", "available", "base", "by",
+    "check", "current", "do", "explain", "find", "for", "from", "get", "how",
+    "in", "info", "information", "is", "it", "knowledge", "local", "me", "my",
+    "no", "not", "of", "on", "only", "or", "please", "programming", "recall",
+    "remember", "search", "show", "tell", "that", "the", "this", "to", "using",
+    "what", "which", "with", "without", "your",
+})
+
+
 def _score(query_words: list[str], cat: str, key: str, value: str) -> int:
-    """Cheap lexical relevance. No embeddings, no network, no model call - this
-    runs in well under a millisecond, which is the entire point: recall must
-    cost one model round trip, never two."""
+    """Cheap lexical relevance with whole-token matching to avoid unrelated substring hits."""
     hay_key = _pretty(key).lower()
     hay_val = value.lower()
-    score   = 0
+    key_tokens = set(re.findall(r"[^\W_]+", hay_key))
+    val_tokens = set(re.findall(r"[^\W_]+", hay_val))
+    cat_tokens = set(re.findall(r"[^\W_]+", cat.lower()))
+    score = 0
     for w in query_words:
         if not w:
             continue
         if w == hay_key:
             score += 10
-        elif w in hay_key:
+        elif w in key_tokens or (len(w) >= 4 and w in hay_key):
             score += 6
-        if w in hay_val:
+        if w in val_tokens or (len(w) >= 5 and w in hay_val):
             score += 3
-        if w in cat:
+        if w in cat_tokens:
             score += 1
     return score
 
@@ -364,9 +375,16 @@ def search_memory(query: str, limit: int = 8) -> str:
     An empty query is treated as "show me everything you know", capped - the
     model asks that when the user says "what do you remember about me?"."""
     memory = load_memory()
-    words  = [w for w in re.split(r"[^\w]+", (query or "").lower()) if len(w) > 1]
+    raw_query = (query or "").strip()
+    words = [
+        w for w in re.split(r"[^\w]+", raw_query.lower())
+        if len(w) > 1 and w not in _SEARCH_STOPWORDS
+    ]
 
     rows: list[tuple[int, str, str, str]] = []
+    if raw_query and not words:
+        return f"Nothing stored about '{query}'."
+
     for cat, items in memory.items():
         if not isinstance(items, dict):
             continue                     # skip 'sessions', which is a list

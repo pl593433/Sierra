@@ -1,14 +1,35 @@
 """Store desktop integration tokens in the system credential vault."""
 
 import json
+import os
 from threading import RLock
+
+from core._test_isolation import bootstrap_if_testing
+
+bootstrap_if_testing()
 
 SERVICE = "SIERRA Integrations"
 _RECORD_PREFIX = "sierra-verified-token:"
 _LOCK = RLock()
 
 
+_EPHEMERAL_SECRETS: dict[tuple[str, str], str] = {}
+
+
+class _EphemeralStore:
+    def get_password(self, service, account):
+        return _EPHEMERAL_SECRETS.get((service, account))
+
+    def set_password(self, service, account, value):
+        _EPHEMERAL_SECRETS[(service, account)] = value
+
+    def delete_password(self, service, account):
+        _EPHEMERAL_SECRETS.pop((service, account), None)
+
+
 def credential_store():
+    if os.environ.get("SIERRA_DISABLE_KEYCHAIN") == "1":
+        return _EphemeralStore()
     import keyring
 
     backend = keyring.get_keyring()

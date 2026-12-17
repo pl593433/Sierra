@@ -2,6 +2,7 @@
 
 import getpass
 import json
+import os
 import re
 import secrets
 import time
@@ -9,6 +10,9 @@ import time
 import requests
 
 from core import confirm
+from core._test_isolation import bootstrap_if_testing
+
+bootstrap_if_testing()
 
 SERVICE = "Sierra-Telegram"
 ACCOUNT = "paired-chat"
@@ -19,7 +23,23 @@ class TelegramError(Exception):
     pass
 
 
+_EPHEMERAL_TG: dict[tuple[str, str], str] = {}
+
+
+class _EphemeralTelegramStore:
+    def get_password(self, service, account):
+        return _EPHEMERAL_TG.get((service, account))
+
+    def set_password(self, service, account, value):
+        _EPHEMERAL_TG[(service, account)] = value
+
+    def delete_password(self, service, account):
+        _EPHEMERAL_TG.pop((service, account), None)
+
+
 def credential_store():
+    if os.environ.get("SIERRA_DISABLE_KEYCHAIN") == "1":
+        return _EphemeralTelegramStore()
     import keyring
 
     backend = keyring.get_keyring()

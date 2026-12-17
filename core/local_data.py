@@ -1,12 +1,16 @@
 """Persistent desktop storage for Sierra's conversations and user files."""
 
+import os
 import shutil
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-DATA_DIR = Path.home() / "Desktop" / "Sierra Data"
+from core._test_isolation import bootstrap_if_testing
+
+bootstrap_if_testing()
+DATA_DIR = Path(os.environ["SIERRA_DATA_DIR"]) if os.environ.get("SIERRA_DATA_DIR") else (Path.home() / "Desktop" / "Sierra Data")
 MEMORY_FILE = DATA_DIR / "Memory" / "long_term.json"
 RESEARCH_DIR = DATA_DIR / "Research"
 MY_FILES = DATA_DIR / "My Files"

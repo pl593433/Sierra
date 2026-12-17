@@ -46,9 +46,10 @@ _CODE_EXTS = frozenset({
 })
 
 
-def _open_rag_db(db_path: Path = PROG_RAG_DB) -> sqlite3.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+def _open_rag_db(db_path: Path | None = None) -> sqlite3.Connection:
+    resolved = PROG_RAG_DB if db_path is None else Path(db_path)
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(resolved))
     conn.row_factory = sqlite3.Row
     conn.executescript(
         """
@@ -125,7 +126,7 @@ def _chunk_text_code_aware(text: str, *, max_chars: int = 1200) -> list[tuple[st
 def index_directory(
     root_dir: str | Path,
     *,
-    db_path: Path = PROG_RAG_DB,
+    db_path: Path | None = None,
     library: str = "",
     version: str = "",
     source: str = "local_workspace",
@@ -212,9 +213,10 @@ def search_programming_rag(
     language: str | None = None,
     library: str | None = None,
     limit: int = 6,
-    db_path: Path = PROG_RAG_DB,
+    db_path: Path | None = None,
 ) -> dict[str, Any]:
     """Hybrid local retrieval: live package metadata -> prog_rag FTS5 -> Sierra knowledge & DSA."""
+    resolved_db = PROG_RAG_DB if db_path is None else Path(db_path)
     q = (query or "").strip()
     if not q:
         return {"status": "error", "message": "Empty search query."}
@@ -228,11 +230,11 @@ def search_programming_rag(
             results.append({"tier": "live_installed_package", "data": lib_info})
 
     # Priority 2: Local prog_rag FTS5 search
-    if db_path.exists():
+    if resolved_db.exists():
         tokens = re.findall(r"[A-Za-z0-9_]+", q)
         if tokens:
             fts_query = " OR ".join(f'"{t}"' for t in tokens[:8])
-            conn = _open_rag_db(db_path)
+            conn = _open_rag_db(resolved_db)
             try:
                 sql = (
                     "SELECT c.path, c.symbol, c.language, c.library, c.version, c.content "
@@ -266,16 +268,20 @@ def search_programming_rag(
     # Priority 3: Sierra existing knowledge.sqlite3 + DSA library fallback
     if len(results) < limit:
         try:
-            k_hits = knowledge.search(q, limit=max(1, limit - len(results)), rerank=False)
-            for item in k_hits:
-                results.append({"tier": "sierra_knowledge_index", **item})
+            k_res = knowledge.search(q, limit=max(1, limit - len(results)), rerank=False)
+            k_hits = k_res.get("matches", []) if isinstance(k_res, dict) else k_res
+            for item in (k_hits or []):
+                if isinstance(item, dict):
+                    results.append({"tier": "sierra_knowledge_index", **item})
         except Exception:
             pass
     if len(results) < limit:
         try:
-            d_hits = dsa_library.search(q, limit=2)
-            for item in d_hits:
-                results.append({"tier": "sierra_dsa_library", **item})
+            d_res = dsa_library.search(q, limit=2)
+            d_hits = d_res.get("matches", []) if isinstance(d_res, dict) else d_res
+            for item in (d_hits or []):
+                if isinstance(item, dict):
+                    results.append({"tier": "sierra_dsa_library", **item})
         except Exception:
             pass
 

@@ -374,8 +374,26 @@ class LiveDevelopmentTests(DevelopmentFixture):
             blocked = asde_engine.run(root, self.background)
         self.assertIn("local npm dependencies", blocked["error"])
         files = {filename: (root / filename).stat().st_mtime_ns for filename in ("package.json", "index.html")}
-        subprocess.run([shutil.which("npm"), "install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
-                       cwd=root, timeout=45, check=True, capture_output=True)
+        fixture_lock = Path(__file__).resolve().parent / "fixtures" / "vite-package-lock.json"
+        lock_data = json.loads(fixture_lock.read_text(encoding="utf-8"))
+        manifest = json.loads((root / "package.json").read_text(encoding="utf-8"))
+        lock_data["name"] = manifest["name"]
+        lock_data["packages"][""]["name"] = manifest["name"]
+        lock_data["packages"][""]["dependencies"] = manifest.get("dependencies", {})
+        lock_data["packages"][""]["devDependencies"] = manifest.get("devDependencies", {})
+        (root / "package-lock.json").write_text(json.dumps(lock_data, indent=2) + "\n", encoding="utf-8")
+        with patch("core.confirm.request", side_effect=lambda _k, _t, _d, approved, **_: approved()):
+            installed = dispatch("deps_install", {"project": root.name}, background=self.background)
+        self.assertEqual(installed["status"], "ok", installed)
+        import time as _t_mod
+        from core.vscode_process import manager as _proc_manager
+        deadline = _t_mod.monotonic() + 25
+        while _t_mod.monotonic() < deadline:
+            proc_item = _proc_manager().status(root, name="offline npm install")[0]
+            if proc_item["state"] not in {"queued", "starting", "running"}:
+                break
+            _t_mod.sleep(0.08)
+        self.assertEqual(proc_item["state"], "done", proc_item)
         with patch.object(asde_engine, "_model", side_effect=AssertionError("Resume requested new source")):
             result = asde_engine.run(root, self.background)
         self.assertEqual(result["stage"], "completed", result)

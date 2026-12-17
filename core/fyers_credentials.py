@@ -5,13 +5,16 @@ import os
 import subprocess
 import sys
 
+from core._test_isolation import bootstrap_if_testing
+
+bootstrap_if_testing()
 _SERVICE = "Sierra-FYERS-market-data"
 _ACCOUNT = "fyers-session"
 _SECURITY = "/usr/bin/security"
 
 
 def _keychain_session():
-    if sys.platform != "darwin":
+    if sys.platform != "darwin" or os.environ.get("SIERRA_DISABLE_KEYCHAIN") == "1":
         return None
     try:
         result = subprocess.run(

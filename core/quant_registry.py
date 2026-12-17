@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 
+from core._test_isolation import bootstrap_if_testing
+
+bootstrap_if_testing()
 BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_DIR = BASE_DIR / "config"
-CAPABILITY_REGISTRY_PATH = CONFIG_DIR / "quant_math_registry.json"
-FORMULA_REGISTRY_PATH = CONFIG_DIR / "quant_formula_registry.json"
+_REGISTRY_DIR = Path(os.environ["SIERRA_REGISTRY_DIR"]) if os.environ.get("SIERRA_REGISTRY_DIR") else CONFIG_DIR
+CAPABILITY_REGISTRY_PATH = _REGISTRY_DIR / "quant_math_registry.json"
+FORMULA_REGISTRY_PATH = _REGISTRY_DIR / "quant_formula_registry.json"
 
 DOMAINS: tuple[tuple[int, str], ...] = (
     (1, "Fundamental Mathematics"),
@@ -805,6 +810,7 @@ def build_registries() -> tuple[list[dict], list[dict]]:
 
 
 def write_registries() -> dict:
+    _REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     caps, formulas = build_registries()
     CAPABILITY_REGISTRY_PATH.write_text(

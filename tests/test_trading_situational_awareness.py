@@ -592,6 +592,7 @@ class ReliabilitySecurityAndIntegrationTests(unittest.TestCase):
         from types import SimpleNamespace
         from core.awareness import Awareness
         from main import SierraLive
+        import main as sierra_main
 
         with TemporaryDirectory() as tmp:
             tctx = TradingContextEngine(session_db_path=Path(tmp) / "live_sess.sqlite3")
@@ -634,6 +635,7 @@ class ReliabilitySecurityAndIntegrationTests(unittest.TestCase):
         from types import SimpleNamespace
         from core.awareness import Awareness
         from main import SierraLive
+        import main as sierra_main
 
         # 1. Light-theme 4-chart layout + bottom visual Open Positions / Pending Orders panel
         img = Image.new("RGB", (1280, 860), (248, 250, 252))
@@ -791,40 +793,46 @@ class ReliabilitySecurityAndIntegrationTests(unittest.TestCase):
                     if str(err) != "done":
                         raise
 
-            asyncio.run(_run_recv())
-            self.assertTrue(dummy.audio_in_queue.empty())
-            self.assertFalse(dummy._market_speech.empty())
-            spoken = dummy._market_speech.get_nowait()
-            self.assertIn("position abhi open hai", spoken.casefold())
-            self.assertTrue(tctx.positions.open_positions()[0].is_open)
+            with patch.object(sierra_main.local_data, "record_live"), patch.object(sierra_main.learning, "observe"):
+                asyncio.run(_run_recv())
+                self.assertTrue(dummy.audio_in_queue.empty())
+                self.assertFalse(dummy._market_speech.empty())
+                spoken = dummy._market_speech.get_nowait()
+                self.assertIn("position abhi open hai", spoken.casefold())
+                self.assertTrue(tctx.positions.open_positions()[0].is_open)
 
-            # Free-form streamed Gemini Live turn with wrong output -> post-turn validator enqueues corrective fallback
-            freeform_responses = [
-                SimpleNamespace(
-                    session_resumption_update=None, go_away=None, tool_call=None, data=b"\x01\x02" * 2400,
-                    server_content=SimpleNamespace(
-                        input_transcription=SimpleNamespace(text="Abhi position kaisi chal rahi hai?", finished=True),
-                        output_transcription=SimpleNamespace(text="Have you entered the trade yet?"),
-                        turn_complete=False, interrupted=False,
+                # Free-form streamed Gemini Live turn with wrong output -> post-turn validator enqueues corrective fallback
+                freeform_responses = [
+                    SimpleNamespace(
+                        session_resumption_update=None, go_away=None, tool_call=None, data=b"\x01\x02" * 2400,
+                        server_content=SimpleNamespace(
+                            input_transcription=SimpleNamespace(text="Abhi position kaisi chal rahi hai?", finished=True),
+                            output_transcription=SimpleNamespace(text="Have you entered the trade yet?"),
+                            turn_complete=False, interrupted=False,
+                        ),
                     ),
-                ),
-                SimpleNamespace(
-                    session_resumption_update=None, go_away=None, tool_call=None, data=None,
-                    server_content=SimpleNamespace(
-                        input_transcription=None, output_transcription=None,
-                        turn_complete=True, interrupted=False,
+                    SimpleNamespace(
+                        session_resumption_update=None, go_away=None, tool_call=None, data=None,
+                        server_content=SimpleNamespace(
+                            input_transcription=None, output_transcription=None,
+                            turn_complete=True, interrupted=False,
+                        ),
                     ),
-                ),
-            ]
-            dummy.session = _FakeSession(freeform_responses)
-            asyncio.run(_run_recv())
-            self.assertTrue(dummy.audio_in_queue.empty())
-            self.assertFalse(dummy._market_speech.empty())
-            corr_spoken = dummy._market_speech.get_nowait()
-            self.assertIn("reported open position", corr_spoken.casefold())
+                ]
+                dummy.session = _FakeSession(freeform_responses)
+                asyncio.run(_run_recv())
+                self.assertTrue(dummy.audio_in_queue.empty())
+                self.assertFalse(dummy._market_speech.empty())
+                corr_spoken = dummy._market_speech.get_nowait()
+                self.assertIn("reported open position", corr_spoken.casefold())
 
     def test_phase14_fast_vs_deep_visual_path_candle_movement_and_db_batching(self):
-        with TemporaryDirectory() as tmp:
+        clock = [100.0]
+        with (
+            TemporaryDirectory() as tmp,
+            patch("core.trading_session_memory.time.monotonic", side_effect=lambda: clock[0]),
+            patch("core.trading_visual._run_local_ocr", return_value=([], "OCR unavailable")),
+        ):
             db_path = Path(tmp) / "p14_fast.sqlite3"
             tctx = TradingContextEngine(session_db_path=db_path)
             boxes = [(10, 10, 630, 350), (650, 10, 1270, 350), (10, 365, 630, 705), (650, 365, 1270, 705)]
@@ -843,12 +851,14 @@ class ReliabilitySecurityAndIntegrationTests(unittest.TestCase):
             )
 
             # Frame 0: deep OCR segmentation populates ChartRegistry & tracker cache
+            clock[0] = 100.0
             r0 = tctx.observe_screen_frame(png0, enforce_privacy=False, ocr_input=toks, observed_at=OPEN + 10)
             self.assertEqual(r0["processing_mode"], "deep_ocr_segmentation")
             self.assertEqual(len(r0["panels"]), 4)
 
             # Frame 1 (5s later): identical frame -> unchanged fast return without OCR or SQLite rewrite
             mtime_before = db_path.stat().st_mtime_ns
+            clock[0] = 105.0
             r1 = tctx.observe_screen_frame(png0, enforce_privacy=False, observed_at=OPEN + 15)
             self.assertEqual(r1["processing_mode"], "unchanged")
             self.assertFalse(r1["frame_changed"])
@@ -859,6 +869,7 @@ class ReliabilitySecurityAndIntegrationTests(unittest.TestCase):
             dm = ImageDraw.Draw(moved_img)
             dm.rectangle((430, 100, 495, 250), fill=(14, 210, 105))
             bm = BytesIO(); moved_img.save(bm, format="PNG")
+            clock[0] = 110.0
             r2 = tctx.observe_screen_frame(bm.getvalue(), enforce_privacy=False, observed_at=OPEN + 20)
             self.assertEqual(r2["processing_mode"], "fast_cached")
             self.assertTrue(r2["frame_changed"])
@@ -869,10 +880,12 @@ class ReliabilitySecurityAndIntegrationTests(unittest.TestCase):
             self.assertEqual(db_path.stat().st_mtime_ns, mtime_before)
 
             # Trading event (critical) DOES persist immediately!
+            clock[0] = 112.0
             tctx.observe_conversation("Maine trade le liya NIFTY 24500 CE @ 140", timestamp=OPEN + 22)
             self.assertEqual(len(tctx.positions.open_positions()), 1)
 
             # Periodic identity revalidation triggers after >=45s -> deep path runs cleanly
+            clock[0] = 165.0
             with patch("core.trading_visual.inspect_chart_screen", wraps=__import__("core.trading_visual", fromlist=["inspect_chart_screen"]).inspect_chart_screen) as spy:
                 r3 = tctx.observe_screen_frame(bm.getvalue(), enforce_privacy=False, observed_at=OPEN + 75)
                 self.assertEqual(r3["processing_mode"], "deep_ocr_segmentation")
@@ -891,6 +904,7 @@ class ReliabilitySecurityAndIntegrationTests(unittest.TestCase):
         from core.awareness import Awareness
         import main as sierra_main
         from main import SierraLive
+        import main as sierra_main
 
         img = _make_grid_image([(20, 20, 1240, 680)])
         screen_access.set_from_dashboard(True)

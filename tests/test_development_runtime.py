@@ -145,11 +145,17 @@ def application(env, respond):
         from playwright.sync_api import sync_playwright
 
         root = self.start(name="Web")
-        manifest = {"type": "module", "devDependencies": {"vite": "8.2.1"},
+        manifest = {"name": root.name.lower(), "version": "0.1.0", "private": True, "type": "module",
+                    "devDependencies": {"vite": "8.2.1"},
+                    "overrides": {"postcss": "8.5.26"},
                     "scripts": {"postinstall": "node -e \"process.exit(77)\""}}
         (root / "package.json").write_text(json.dumps(manifest))
-        subprocess.run([shutil.which("npm"), "install", "--package-lock-only", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
-                       cwd=root, check=True, capture_output=True, timeout=45)
+        from pathlib import Path
+        lock_src = Path(__file__).resolve().parent / "fixtures" / "vite-minimal-package-lock.json"
+        lock_data = json.loads(lock_src.read_text(encoding="utf-8"))
+        lock_data["name"] = manifest["name"]
+        lock_data["packages"][""]["name"] = manifest["name"]
+        (root / "package-lock.json").write_text(json.dumps(lock_data, indent=2) + "\n", encoding="utf-8")
         lock = (root / "package-lock.json").read_bytes()
         with patch("core.confirm.request", side_effect=lambda _key, _title, _detail, approved, **_: approved()):
             installation = dispatch("deps_install", {"project": root.name}, background=self.background)

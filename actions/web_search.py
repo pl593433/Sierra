@@ -1,5 +1,6 @@
 #web_search.py
 import json
+import re
 import sys
 import threading
 import time
@@ -73,8 +74,10 @@ def _get_base_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+from core._test_isolation import resolve_config_file
+
 BASE_DIR        = _get_base_dir()
-API_CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
+API_CONFIG_PATH = resolve_config_file(BASE_DIR / "config" / "api_keys.json")
 
 
 def _get_api_key() -> str:
@@ -303,6 +306,13 @@ _RESEARCH_INSTRUCTIONS = (
 )
 
 
+def _public_source_key(url):
+    """Check and deduplicate public page URLs without making a network request."""
+    from core.security_policy import public_source_key
+
+    return public_source_key(url)
+
+
 def _source_links(response) -> dict[str, str]:
     if not response or not response.candidates:
         return {}
@@ -310,15 +320,20 @@ def _source_links(response) -> dict[str, str]:
     grounding = getattr(candidate, "grounding_metadata", None)
     urls = getattr(candidate, "url_context_metadata", None)
     sources = {}
+    seen = set()
+
+    def add(url, title):
+        key = _public_source_key(url)
+        if key is not None and key not in seen:
+            seen.add(key)
+            sources[url] = title or url
+
     for chunk in getattr(grounding, "grounding_chunks", None) or []:
-        web = chunk.web
-        if web and web.uri and web.uri.startswith(("https://", "http://")):
-            sources[web.uri] = web.title or web.uri
+        if web := getattr(chunk, "web", None):
+            add(web.uri, web.title)
     for page in getattr(urls, "url_metadata", None) or []:
-        url = page.retrieved_url or ""
-        if (str(page.url_retrieval_status).endswith("URL_RETRIEVAL_STATUS_SUCCESS")
-                and url.startswith(("https://", "http://"))):
-            sources.setdefault(url, url)
+        if str(page.url_retrieval_status).endswith("URL_RETRIEVAL_STATUS_SUCCESS"):
+            add(page.retrieved_url, None)
     return sources
 
 
@@ -353,6 +368,10 @@ def _save_research_note(query: str, body: str, sources: dict[str, str]) -> str:
 
 
 def _open_research_tab(url: str) -> bool:
+    from core.security_policy import validate_public_url
+
+    if _public_source_key(url) is None or validate_public_url(url, resolve_dns=True) is not None:
+        return False
     from actions.browser_control import browser_control
 
     try:
@@ -587,12 +606,15 @@ def _research(query: str, player=None, document_path: str = "") -> str:
             return _finish_research(query, response.text, sources, player, document)
 
     results = {}
+    seen = set()
     for search_query in (query, f"{query} official sources research"):
         checkpoint("Finding additional sources", percent=44)
         for result in _ddg_search(search_query, max_results=6):
             url = result.get("url", "")
-            if url.startswith(("https://", "http://")):
-                results.setdefault(url, result)
+            key = _public_source_key(url)
+            if key is not None and key not in seen:
+                seen.add(key)
+                results[url] = result
     if not results:
         if document:
             body = "No independent web sources could be verified."

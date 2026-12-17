@@ -65,18 +65,28 @@ THE LADDER, MEASURED
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import os
+import re
 import sys
-import time
 import threading
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
+
+from core._test_isolation import bootstrap_if_testing
+from core import runtime_metrics
+
+bootstrap_if_testing()
 
 if getattr(sys, "frozen", False):
     _BASE = Path(sys.executable).parent
 else:
     _BASE = Path(__file__).resolve().parent.parent
 
-_KEY_FILE = _BASE / "config" / "api_keys.json"
+_KEY_FILE = Path(os.environ["SIERRA_CONFIG_FILE"]) if os.environ.get("SIERRA_CONFIG_FILE") else (_BASE / "config" / "api_keys.json")
 
 # Ladders, tried left to right. Change a model HERE and the whole app follows.
 FAST = "fast"      # short classification, extraction, one-line decisions
@@ -167,43 +177,229 @@ MIN_TIMEOUT_MS = 10_000
 _key_lock = threading.Lock()
 _cached_key: str | None = None
 
-# A rung that answered 429 is out of quota, and on the free tier it will stay
-# that way for a while. Retrying it on every single call is a wasted round trip
-# in front of every request the assistant makes — measured on this key, the
-# lite rung was 429ing continuously, so every call was paying for it before
-# reaching the model that could actually answer. Remembering that for a few
-# minutes turns the ladder from a cost into a saving.
-_COOLDOWN_SECONDS = 300
-_cooldown: dict[str, float] = {}
-_cool_lock = threading.Lock()
+_MODEL_NAME = re.compile(r"(?:models/)?gemini-[a-z0-9][a-z0-9.-]{0,79}", re.I)
+_secondary_models: dict[str, tuple[str, ...]] = {}
+_token_budget_cap: int | None = None
+
+_RETRY_DELAYS = {"quota": 300, "unavailable": 120, "transient": 2}
+_MAX_HEALTH_ENTRIES = 128
+_health_lock = threading.Lock()
+_MAX_PROMPT_CHARS = 120_000
+_CACHE_CAPACITY = 64
+_CACHE_DEFAULT_TTL = 120.0
+_cache_lock = threading.Lock()
+_response_cache: OrderedDict[str, tuple[float, object]] = OrderedDict()
+_inflight_lock = threading.Lock()
+_inflight: dict[str, tuple[threading.Event, list]] = {}
 
 
-def _cool(model: str) -> None:
-    with _cool_lock:
-        _cooldown[model] = time.monotonic() + _COOLDOWN_SECONDS
+@dataclass
+class _Health:
+    failures: int
+    retry_at: float
+    probing: bool = False
 
 
-def _cooling(model: str) -> bool:
-    with _cool_lock:
-        until = _cooldown.get(model, 0.0)
-        if until and time.monotonic() < until:
+_health: OrderedDict[tuple[bytes, str, str], _Health] = OrderedDict()
+
+
+class _LiveSlotBusy(RuntimeError):
+    """Local concurrency limit, independent of provider health."""
+
+
+def _admit(route):
+    with _health_lock:
+        state = _health.get(route)
+        if state is None:
             return True
-        _cooldown.pop(model, None)
-        return False
+        if state.probing or time.monotonic() < state.retry_at:
+            return False
+        state.probing = True
+        return True
+
+
+def _record(route, outcome, retry_after=0):
+    with _health_lock:
+        previous = _health.get(route)
+        if outcome not in _RETRY_DELAYS:
+            if previous is not None and previous.probing:
+                _health.pop(route, None)
+            return
+        failures = min(8, (previous.failures if previous else 0) + 1)
+        delay = max(min(86400, retry_after), min(1800, _RETRY_DELAYS[outcome] * 2 ** (failures - 1)))
+        _health[route] = _Health(failures, time.monotonic() + delay)
+        _health.move_to_end(route)
+        if len(_health) > _MAX_HEALTH_ENTRIES:
+            _health.popitem(last=False)
+
+
+def _is_transient_transport_error(exc) -> bool:
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    mod = getattr(type(exc), "__module__", "")
+    if mod.startswith("httpx"):
+        from httpx import NetworkError, TimeoutException
+        return isinstance(exc, (NetworkError, TimeoutException))
+    httpx_mod = sys.modules.get("httpx")
+    if httpx_mod is not None:
+        return isinstance(exc, (httpx_mod.NetworkError, httpx_mod.TimeoutException))
+    return False
+
+
+def _failure(exc):
+    """Classify SDK and transport failures without logging request details."""
+    if isinstance(exc, _LiveSlotBusy):
+        return "busy"
+    response = getattr(exc, "response", None)
+    code = getattr(response, "status_code", None) or getattr(exc, "code", None)
+    status = getattr(exc, "status", None)
+    if code == 429 or status == "RESOURCE_EXHAUSTED":
+        return "quota"
+    if code == 401 or status == "UNAUTHENTICATED":
+        return "authentication"
+    if code == 404 or status == "NOT_FOUND":
+        return "unavailable"
+    if _is_transient_transport_error(exc) or code in {408, 500, 502, 503, 504, 1011, 1013}:
+        return "transient"
+    # Some transports report Google RPC status via the exception message.
+    if code is None and re.search(r"\b(429|RESOURCE_EXHAUSTED)\b", str(exc)[:512]):
+        return "quota"
+    return "rejected"
+
+
+def _retry_after(exc):
+    headers = getattr(getattr(exc, "response", None), "headers", None)
+    value = headers.get("Retry-After") if headers else None
+    if not value:
+        return 0
+    try:
+        return max(0, int(value))
+    except (ValueError, TypeError):
+        from email.utils import parsedate_to_datetime
+
+        try:
+            return max(0, parsedate_to_datetime(value).timestamp() - time.time())
+        except (ValueError, TypeError, OverflowError, OSError):
+            return 0
+
+
+def _configured_models(data):
+    raw = data.get("gemini_secondary_models")
+    if not isinstance(raw, dict):
+        return {}
+    result = {}
+    for tier in _LADDERS:
+        names = raw.get(tier)
+        if isinstance(names, list):
+            result[tier] = tuple(dict.fromkeys(
+                name.removeprefix("models/") for name in names[:8]
+                if isinstance(name, str) and _MODEL_NAME.fullmatch(name)
+            ))[:3]
+    return result
 
 
 def api_key(refresh: bool = False) -> str:
-    """The Gemini key from config/api_keys.json. Cached; never raises."""
-    global _cached_key
+    """Read the existing Gemini key and optional secondary model settings."""
+    global _cached_key, _secondary_models, _token_budget_cap
     with _key_lock:
         if _cached_key is not None and not refresh:
             return _cached_key
         try:
             data = json.loads(_KEY_FILE.read_text(encoding="utf-8"))
             _cached_key = str(data.get("gemini_api_key") or "")
-        except Exception:
+            _secondary_models = _configured_models(data)
+            raw_budget = data.get("model_token_budget")
+            _token_budget_cap = raw_budget if type(raw_budget) is int and raw_budget > 0 else None
+        except (OSError, ValueError, AttributeError):
             _cached_key = ""
+            _secondary_models = {}
+            _token_budget_cap = None
         return _cached_key
+
+
+def _within_token_budget() -> bool:
+    if _token_budget_cap is None:
+        return True
+    usage = runtime_metrics.token_usage().get("gemini", {})
+    total = usage.get("prompt", 0) + usage.get("output", 0)
+    return total < _token_budget_cap
+
+
+def _record_usage(reply, contents) -> None:
+    meta = getattr(reply, "usage_metadata", None)
+    prompt_tok = int(getattr(meta, "prompt_token_count", 0) or 0) if meta else 0
+    output_tok = int(getattr(meta, "candidates_token_count", 0) or 0) if meta else 0
+    if not prompt_tok and isinstance(contents, str):
+        prompt_tok = max(1, len(contents) // 4)
+    if not output_tok:
+        txt = getattr(reply, "text", None) or ""
+        if txt:
+            output_tok = max(1, len(txt) // 4)
+    runtime_metrics.record_tokens("gemini", prompt_tok, output_tok)
+
+
+def fit_contents_to_budget(contents, max_chars: int = _MAX_PROMPT_CHARS):
+    """Trim oversized string prompts while keeping head instructions and recent tail."""
+    if not isinstance(contents, str) or len(contents) <= max_chars:
+        return contents
+    head = max_chars // 2
+    tail = max_chars - head - 32
+    return contents[:head] + "\n...[truncated for context]...\n" + contents[-max(0, tail):]
+
+
+def _request_digest(credential_id: bytes, tier: str, contents, config, text_only: bool) -> str | None:
+    try:
+        payload = json.dumps({
+            "tier": tier,
+            "contents": contents if isinstance(contents, (str, list, dict)) else str(contents),
+            "config": config if isinstance(config, dict) else str(config),
+            "text_only": bool(text_only),
+        }, sort_keys=True, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return None
+    h = hashlib.sha256(credential_id)
+    h.update(payload.encode("utf-8", errors="replace"))
+    return h.hexdigest()
+
+
+def clear_cache() -> None:
+    with _cache_lock:
+        _response_cache.clear()
+
+
+def health_snapshot() -> list[dict[str, object]]:
+    """Return sanitized per-route circuit breaker diagnostics without exposing keys."""
+    now = time.monotonic()
+    with _health_lock:
+        return [
+            {
+                "endpoint": endpoint,
+                "model": model_id,
+                "failures": state.failures,
+                "probing": state.probing,
+                "cooldown_remaining_s": round(max(0.0, state.retry_at - now), 2),
+            }
+            for (_cred, endpoint, model_id), state in _health.items()
+        ]
+
+
+def _rungs(tier, config, text_only):
+    if tier in _LADDERS:
+        preferred = _secondary_models.get(tier, ())
+        defaults = _LADDERS[tier]
+        first = defaults[:1] if defaults[0] == LIVE else ()
+        models = tuple(dict.fromkeys(first + preferred + defaults))
+    else:
+        models = (tier,) + tuple(model for model in _LADDERS[SMART] if model != tier)
+
+    def config_value(field):
+        return config.get(field) if isinstance(config, dict) else getattr(config, field, None)
+
+    rest_required = text_only or any(
+        config_value(field) is not None
+        for field in ("response_schema", "response_json_schema", "response_mime_type", "tools")
+    )
+    return tuple(model for model in models if model != LIVE or not rest_required)
 
 
 def client(timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = ""):
@@ -338,23 +534,32 @@ def _live_call(contents, config, timeout_ms: int, key: str):
     if not _LIVE_SLOTS.acquire(timeout=_LIVE_SLOT_WAIT):
         # Every slot is busy. Do not wait it out: falling to REST costs less
         # than holding a session the user's conversation might want.
-        raise RuntimeError("no free Live slot — leaving them for the conversation")
+        raise _LiveSlotBusy("no one-shot Live slot available")
 
     box: dict = {}
+    budget = max(MIN_TIMEOUT_MS, timeout_ms) / 1000.0
+
+    async def bounded_turn():
+        return await asyncio.wait_for(_live_turn(parts, str(system), key, budget), timeout=budget)
 
     def runner():
         try:
-            box["text"] = asyncio.run(
-                _live_turn(parts, str(system), key, max(10.0, timeout_ms / 1000.0)))
-        except BaseException as e:                     # noqa: BLE001
-            box["error"] = e
+            box["text"] = asyncio.run(bounded_turn())
+        except BaseException as exc:
+            box["error"] = exc
+        finally:
+            _LIVE_SLOTS.release()
 
+    worker = threading.Thread(target=runner, daemon=True, name="gemini-live-oneshot")
     try:
-        th = threading.Thread(target=runner, daemon=True, name="gemini-live-oneshot")
-        th.start()
-        th.join(timeout=max(15.0, timeout_ms / 1000.0 + 20.0))
-    finally:
+        worker.start()
+    except BaseException:
         _LIVE_SLOTS.release()
+        raise
+    worker.join(timeout=budget + 1)
+    if worker.is_alive():
+        # The worker owns its slot until the transport actually closes.
+        raise TimeoutError("one-shot Live transport did not close before its deadline")
     if "error" in box:
         raise box["error"]
     text = box.get("text")
@@ -362,7 +567,8 @@ def _live_call(contents, config, timeout_ms: int, key: str):
 
 
 def call(contents, tier: str = FAST, config=None,
-         timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = "", *, text_only=False, max_attempts=None):
+         timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = "", *, text_only=False, max_attempts=None,
+         cache: bool = False, cache_ttl: float = _CACHE_DEFAULT_TTL, dedup: bool = False):
     """Run one generation, walking the ladder until one answers.
 
     Returns the SDK's own response object, so callers that need more than the
@@ -371,55 +577,185 @@ def call(contents, tier: str = FAST, config=None,
     a silent None during a session nobody can debug is how the original problem
     stayed hidden.
     """
-    # `tier` is normally FAST or SMART. Anything else is taken to be an explicit
-    # model name — screen_agent lets the user pick one in its settings — and it
-    # is tried first, with the reasoning ladder behind it. So a user's choice is
-    # honoured, and a user's choice that is having an outage still degrades to
-    # something that answers instead of to nothing.
-    ladder = _LADDERS.get(tier)
-    if ladder is None:
-        ladder = (tier,) + tuple(m for m in _LADDERS[SMART] if m != tier)
-    if text_only:
-        ladder = tuple(model for model in ladder if model != LIVE)
-
-    resolved_key = key or api_key()
+    configured_key = api_key()
+    resolved_key = key or configured_key
     if not resolved_key:
         print("[Gemini] no Gemini API key is configured")
         return None
+    if not _within_token_budget():
+        print("[Gemini] configured token budget reached")
+        return None
 
-    cl = None
-    tried = [m for m in ladder if not _cooling(m)] or list(ladder)
-    if max_attempts is not None:
-        tried = tried[:max_attempts]
-    for model in tried:
-        try:
-            if model == LIVE:
-                reply = _live_call(contents, config, timeout_ms, resolved_key)
-                if reply is not None:
-                    return reply
-                raise RuntimeError("the Live turn came back empty")
-            if cl is None:
-                cl = client(timeout_ms=timeout_ms, key=resolved_key)
-            kwargs = {"model": model, "contents": contents}
-            if config is not None:
-                kwargs["config"] = config
-            return cl.models.generate_content(**kwargs)
-        except Exception as e:
-            msg = str(e)
-            if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
-                _cool(model)
-                print(f"[Gemini] {model}: out of quota — skipping it for "
-                      f"{_COOLDOWN_SECONDS // 60} minutes")
+    contents = fit_contents_to_budget(contents)
+    models = _rungs(tier, config, text_only)
+    credential_id = hashlib.sha256(resolved_key.encode()).digest()
+    digest = _request_digest(credential_id, tier, contents, config, text_only) if (cache or dedup) else None
+
+    if cache and digest:
+        now = time.monotonic()
+        with _cache_lock:
+            cached_entry = _response_cache.get(digest)
+            if cached_entry is not None:
+                if cached_entry[0] > now:
+                    _response_cache.move_to_end(digest)
+                    runtime_metrics.record(runtime_metrics.Metric.MODEL_CACHE_HIT)
+                    return cached_entry[1]
+                del _response_cache[digest]
+        runtime_metrics.record(runtime_metrics.Metric.MODEL_CACHE_MISS)
+
+    owner_flight = False
+    flight_event = None
+    flight_box = None
+    if dedup and digest:
+        with _inflight_lock:
+            existing = _inflight.get(digest)
+            if existing is None:
+                flight_event = threading.Event()
+                flight_box = []
+                _inflight[digest] = (flight_event, flight_box)
+                owner_flight = True
             else:
-                print(f"[Gemini] {model}: {type(e).__name__}: {msg[:140]}")
+                flight_event, flight_box = existing
+        if not owner_flight and flight_event is not None:
+            if flight_event.wait(timeout=max(MIN_TIMEOUT_MS, timeout_ms) / 1000.0 + 2.0):
+                runtime_metrics.record(runtime_metrics.Metric.MODEL_DEDUP)
+                return flight_box[0] if flight_box else None
+
+    budget = len(models) if max_attempts is None else max(0, max_attempts)
+    attempts = 0
+    cl = None
+    final_reply = None
+    try:
+        for model in models:
+            if attempts >= budget:
+                break
+            endpoint = "live" if model == LIVE else "grounded" if tier == SEARCH else "text"
+            model_id = _live_model() if model == LIVE else model.removeprefix("models/")
+            route = (credential_id, endpoint, model_id)
+            if not _admit(route):
+                runtime_metrics.record(runtime_metrics.Metric.GEMINI_SKIPPED)
+                continue
+            started = time.monotonic()
+            attempts += 1
+            try:
+                if model == LIVE:
+                    reply = _live_call(contents, config, timeout_ms, resolved_key)
+                    if reply is None:
+                        raise RuntimeError("the Live turn came back empty")
+                else:
+                    if cl is None:
+                        cl = client(timeout_ms=timeout_ms, key=resolved_key)
+                    kwargs = {"model": model, "contents": contents}
+                    if config is not None:
+                        kwargs["config"] = config
+                    reply = cl.models.generate_content(**kwargs)
+            except Exception as exc:
+                outcome = _failure(exc)
+                _record(route, outcome, _retry_after(exc))
+                runtime_metrics.record(runtime_metrics.Metric.GEMINI_FAILED, time.monotonic() - started)
+                print(f"[Gemini] generation attempt failed ({outcome})")
+                if outcome == "authentication":
+                    break
+            except BaseException:
+                _record(route, "cancelled")
+                raise
+            else:
+                _record(route, "healthy")
+                _record_usage(reply, contents)
+                runtime_metrics.record(runtime_metrics.Metric.GEMINI_OK, time.monotonic() - started)
+                if cache and digest and cache_ttl > 0:
+                    with _cache_lock:
+                        _response_cache[digest] = (time.monotonic() + float(cache_ttl), reply)
+                        _response_cache.move_to_end(digest)
+                        while len(_response_cache) > _CACHE_CAPACITY:
+                            _response_cache.popitem(last=False)
+                final_reply = reply
+                return reply
+    finally:
+        if owner_flight and digest and flight_event is not None and flight_box is not None:
+            if final_reply is not None:
+                flight_box.append(final_reply)
+            with _inflight_lock:
+                _inflight.pop(digest, None)
+            flight_event.set()
+        close = getattr(cl, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
     return None
 
 
+def stream(contents, tier: str = FAST, config=None,
+           timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = "", *, text_only: bool = False):
+    """Yield incremental response text chunks across the Gemini REST ladder."""
+    configured_key = api_key()
+    resolved_key = key or configured_key
+    if not resolved_key or not _within_token_budget():
+        return
+    contents = fit_contents_to_budget(contents)
+    models = _rungs(tier, config, text_only or True)
+    credential_id = hashlib.sha256(resolved_key.encode()).digest()
+    cl = None
+    try:
+        for model in models:
+            if model == LIVE:
+                continue
+            endpoint = "grounded" if tier == SEARCH else "text"
+            model_id = model.removeprefix("models/")
+            route = (credential_id, endpoint, model_id)
+            if not _admit(route):
+                runtime_metrics.record(runtime_metrics.Metric.GEMINI_SKIPPED)
+                continue
+            started = time.monotonic()
+            try:
+                if cl is None:
+                    cl = client(timeout_ms=timeout_ms, key=resolved_key)
+                gen_stream = getattr(cl.models, "generate_content_stream", None)
+                kwargs = {"model": model, "contents": contents}
+                if config is not None:
+                    kwargs["config"] = config
+                if callable(gen_stream):
+                    emitted = []
+                    for chunk in gen_stream(**kwargs):
+                        piece = getattr(chunk, "text", None) or ""
+                        if piece:
+                            emitted.append(piece)
+                            yield piece
+                    _record(route, "healthy")
+                    _record_usage(_Reply("".join(emitted)), contents)
+                    runtime_metrics.record(runtime_metrics.Metric.GEMINI_OK, time.monotonic() - started)
+                    return
+                reply = cl.models.generate_content(**kwargs)
+                chunk_text = (getattr(reply, "text", None) or "").strip()
+                if chunk_text:
+                    _record(route, "healthy")
+                    _record_usage(reply, contents)
+                    runtime_metrics.record(runtime_metrics.Metric.GEMINI_OK, time.monotonic() - started)
+                    yield chunk_text
+                    return
+                raise RuntimeError("stream returned empty content")
+            except Exception as exc:
+                outcome = _failure(exc)
+                _record(route, outcome, _retry_after(exc))
+                runtime_metrics.record(runtime_metrics.Metric.GEMINI_FAILED, time.monotonic() - started)
+                if outcome == "authentication":
+                    break
+    finally:
+        close = getattr(cl, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+
+
 def text(contents, tier: str = FAST, config=None,
-         timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = "", default: str = "") -> str:
+         timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = "", default: str = "", *, text_only=False) -> str:
     """`call`, reduced to the reply text. `default` when nothing answered."""
     resp = call(contents, tier=tier, config=config,
-                timeout_ms=timeout_ms, key=key)
+                timeout_ms=timeout_ms, key=key, text_only=text_only)
     if resp is None:
         return default
     return (getattr(resp, "text", None) or "").strip() or default
@@ -438,6 +774,6 @@ def as_json(contents, tier: str = FAST, config=None,
         raw = raw[raw.find("["): raw.rfind("]") + 1]
     try:
         return json.loads(raw)
-    except Exception as e:
-        print(f"[Gemini] reply was not JSON: {e}")
+    except (ValueError, TypeError):
+        print("[Gemini] reply was not JSON")
         return default

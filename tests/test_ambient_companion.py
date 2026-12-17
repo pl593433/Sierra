@@ -141,15 +141,31 @@ class AmbientCompanionTests(unittest.TestCase):
                 self.assertTrue(config_manager.get_cognitive_preferences()["confirm_high_impact"])
 
     def test_sierra_live_initializes_ambient_proactive_and_config(self) -> None:
+        from unittest.mock import Mock
         import main as sierra_main
 
         ui_stub = MagicMock()
         ui_stub.muted = False
         ui_stub.current_file = ""
-        sierra = sierra_main.SierraLive(ui_stub)
-        self.assertTrue(hasattr(sierra, "_proactive"))
-        cfg = sierra._build_config()
-        self.assertIn("innocent-natured warmth", cfg.system_instruction)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "api_keys.json"
+            cfg.write_text('{"assistant_name": "Sierra"}\n', encoding="utf-8")
+            with (
+                patch.object(sierra_main.local_data, "DATA_DIR", Path(tmp)),
+                patch.object(config_manager, "CONFIG_FILE", cfg),
+                patch.object(sierra_main, "discover_actions", return_value=Mock(names=Mock(return_value=set()), get_tool_declarations=Mock(return_value=[]))),
+                patch.object(sierra_main, "discover_plugins", return_value=Mock(list_for_ui=Mock(return_value=[]), settings_schemas=Mock(return_value=[]), get_tool_declarations=Mock(return_value=[]), has=Mock(return_value=False))),
+                patch.object(sierra_main, "get_wake_word_enabled", return_value=False),
+                patch.object(sierra_main, "get_push_to_talk_enabled", return_value=False),
+                patch.object(sierra_main, "OfflineAgent", return_value=Mock()),
+            ):
+                sierra = sierra_main.SierraLive(ui_stub)
+                try:
+                    self.assertTrue(hasattr(sierra, "_proactive"))
+                    gcfg = sierra._build_config()
+                    self.assertIn("innocent-natured warmth", gcfg.system_instruction)
+                finally:
+                    sierra.shutdown()
 
 
 if __name__ == "__main__":

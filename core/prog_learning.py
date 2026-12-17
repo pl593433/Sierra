@@ -9,14 +9,18 @@ never modifies Sierra's own source code autonomously.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import sqlite3
 import time
 from pathlib import Path
 from typing import Any
 
+from core._test_isolation import bootstrap_if_testing
+
+bootstrap_if_testing()
 _ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_LEARNING_DB = _ROOT / "memory" / "learning.sqlite3"
+DEFAULT_LEARNING_DB = Path(os.environ["SIERRA_LEARNING_DB"]) if os.environ.get("SIERRA_LEARNING_DB") else (_ROOT / "memory" / "learning.sqlite3")
 
 _SECRET_RE = re.compile(
     r"(?i)(api[_-]?key|secret|password|passwd|token|private[_-]?key|sk-[A-Za-z0-9]{12,})"

@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
+from core._test_isolation import bootstrap_if_testing
+
+bootstrap_if_testing()
 BASE_DIR = Path(__file__).resolve().parent.parent
-REGISTRY_PATH = BASE_DIR / "config" / "strategy_library_registry.json"
+_REGISTRY_DIR = Path(os.environ["SIERRA_REGISTRY_DIR"]) if os.environ.get("SIERRA_REGISTRY_DIR") else (BASE_DIR / "config")
+REGISTRY_PATH = _REGISTRY_DIR / "strategy_library_registry.json"
 
 CATEGORIES: dict[str, str] = {
     "A": "Price Action Strategies",

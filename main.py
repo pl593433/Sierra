@@ -170,8 +170,10 @@ def get_base_dir():
         return Path(sys.executable).parent
     return Path(__file__).resolve().parent
 
+from core._test_isolation import resolve_config_file
+
 BASE_DIR        = get_base_dir()
-API_CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
+API_CONFIG_PATH = resolve_config_file(BASE_DIR / "config" / "api_keys.json")
 PROMPT_PATH     = BASE_DIR / "core" / "prompt.txt"
 LIVE_MODEL          = "models/gemini-3.1-flash-live-preview"
 CHANNELS            = 1
@@ -743,8 +745,27 @@ class SierraLive:
 
         self._awareness = Awareness()
         self._trading_context = get_trading_context_engine()
+        from core.runtime_events import EventBus
+        from core.runtime_metrics import observe_event
+
+        self._events = EventBus()
+        self._events.subscribe(None, observe_event)
+        from core.reliability import ComponentHealthRegistry, ShutdownManager, recover_interrupted_agent_runs
+        from core.model_orchestration import ModelOrchestrator
+        from core.mcp_runtime import MCPConnectionManager
+        from core.a2a_runtime import A2APeerRegistry
+        from memory.consolidation import WorkingMemory
+
+        self._health = ComponentHealthRegistry()
+        self._shutdown = ShutdownManager()
+        self._model_orchestrator = ModelOrchestrator(events=self._events)
+        self._mcp = MCPConnectionManager(enabled=False, events=self._events)
+        self._a2a = A2APeerRegistry(enabled=False, events=self._events)
+        self._working_memory = WorkingMemory()
+        self._shutdown.register("mcp_disconnect", self._mcp.disconnect_all)
         self._background = BackgroundTasks(self._background_finished, observe=self._awareness.observe_task,
-                                           progress=getattr(self.ui, "show_task_progress", None), progress_kinds=LONG_JOB_KINDS)
+                                           progress=getattr(self.ui, "show_task_progress", None),
+                                           progress_kinds=LONG_JOB_KINDS, events=self._events)
         prog_intelligence.bind_background_runner(self._background)
         self.ui.whatsapp_tasks = self._background
         self.ui.announce_whatsapp_call = self._announce_whatsapp_call
@@ -847,6 +868,16 @@ class SierraLive:
             reserved_names=_inline_names,
             logger=lambda msg: print(f"[Actions] {msg}"),
         )
+        from core.agent_orchestration import AgentOrchestrator
+        from core.tool_registry import SharedToolRegistry
+
+        _agent_runs_dir = local_data.DATA_DIR / "Agent Runs"
+        try:
+            recover_interrupted_agent_runs(_agent_runs_dir)
+        except Exception:
+            pass
+        self._agents = AgentOrchestrator(self._background, self._action_registry, self._events,
+                                         _agent_runs_dir)
 
         # Plugins must not collide with either an inline tool or a discovered action.
         _core_names = _inline_names | self._action_registry.names()
@@ -859,6 +890,16 @@ class SierraLive:
             logger=lambda msg: print(f"[Plugins] {msg}"),
             notify=lambda msg: self.ui.write_log(f"SYS: {msg}"),
         )
+        self._tool_registry = SharedToolRegistry(
+            inline_declarations=TOOL_DECLARATIONS,
+            action_registry=self._action_registry,
+            plugin_registry=self._plugin_registry,
+            mcp_manager=self._mcp,
+        )
+        self._health.register("event_bus")
+        self._health.register("background_tasks")
+        self._health.register("agent_orchestrator")
+        self._health.register("tool_registry")
         self.ui.set_google_integrations_callback(
             lambda: self.request_reconnect(keep_context=False, reason="Google integrations")
         )
@@ -1802,7 +1843,28 @@ class SierraLive:
         if self._wake_enabled and not self._awake:
             self.ui.write_log("SYS: I'm asleep — say 'Wake up', say 'Turn on', or tap WAKE NOW first.")
             return
+        if text.lstrip().casefold().startswith("/agents"):
+            from core.agent_orchestration import matches
+
+            if matches(text):
+                if not manual:
+                    return
+                self._last_user_speech = time.monotonic()
+                if confirm_gate.pending_ticket() is not None:
+                    self.ui.show_content("Agents", "Resolve the pending confirmation before using agents.")
+                    return
+                self.ui.show_content("Agents", self._agents.handle(text))
+                return
         if manual:
+            from core import public_model_request
+
+            if (prompt := public_model_request.parse(text)) is not None:
+                self._last_user_speech = time.monotonic()
+                reply = ("Resolve the pending confirmation before starting a public model request."
+                         if confirm_gate.pending_ticket() is not None else public_model_request.answer(prompt))
+                self.ui.show_content("Public model reply", reply)
+                return
+
             from core.camera_service import camera_service
             from core.camera_vision import SHARE_HELP, camera_intent
 
@@ -1836,6 +1898,20 @@ class SierraLive:
             self._last_user_speech = time.monotonic()
             asyncio.run_coroutine_threadsafe(self._show_vscode_command(command, text), self._loop)
             return
+        if manual and ticket is None:
+            from core import instant_commands, runtime_metrics
+
+            started = time.monotonic()
+            if command := instant_commands.classify(text):
+                self._last_user_speech = time.monotonic()
+                try:
+                    reply = instant_commands.run(command, text, actions=self._action_registry,
+                                                 background=self._background, system_status=get_system_status)
+                except (OSError, ValueError, KeyError):
+                    reply = "The requested local information is unavailable."
+                runtime_metrics.record(runtime_metrics.Metric.LOCAL_COMMAND, time.monotonic() - started)
+                self.ui.show_content(command.title, reply)
+                return
         self._last_user_speech = time.monotonic()
         if manual:
             self._observe_awareness_message(text, "typed user message")
@@ -2180,7 +2256,7 @@ class SierraLive:
 
         # Load customization from config
         try:
-            _cfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
+            _cfg = json.loads(API_CONFIG_PATH.read_text(encoding="utf-8"))
             self._asst_name = (_cfg.get("assistant_name") or "SIERRA").strip()
         except Exception:
             self._asst_name = "SIERRA"
@@ -2463,10 +2539,10 @@ class SierraLive:
                 engine.task_notification_delivered(job.id)
             self.ui.notify_local("Task finished" if job.status == "done" else "Task failed",
                                  f"Task {job.id}: {job.title}")
-        if job.status == "done" and job.result and job.kind not in {"whatsapp_personal", "x_personal"}:
+        if (job.status == "done" or (job.kind == "agent_run" and job.status == "incomplete")) and job.result and job.kind not in {"whatsapp_personal", "x_personal"}:
             label = {
                 "web_search": "RESEARCH", "workflow_run": "WORKFLOW", "skill_ingestion": "SKILLS",
-                "asde": "DEVELOPMENT",
+                "asde": "DEVELOPMENT", "agent_run": "AGENTS",
             }.get(job.kind, "FILE ANALYSIS")
             self.ui.show_content(f"{label} — {job.title}", job.result)
 
@@ -2500,12 +2576,14 @@ class SierraLive:
             selected = self.ui.current_file
             return execute_plan(title, steps, lambda name, options: google_services.run(
                 name, options, selected_file=selected, expected_subject=account["subject"],
-            ))
+            ), events=getattr(self, "_events", None))
 
         def run(name, options):
             return self._action_registry.run(name, options, {"player": self.ui})
 
-        queued = self._background.submit("workflow_run", title, lambda: execute_plan(title, steps, run))
+        queued = self._background.submit("workflow_run", title, lambda: execute_plan(
+            title, steps, run, events=getattr(self, "_events", None),
+        ))
         if queued.startswith("Task "):
             queued += f" Plan: {describe_plan(steps)}."
         return queued
@@ -2582,6 +2660,10 @@ class SierraLive:
 
         refused = denial(name, args, source, plugin=self._plugin_registry.has(name))
         if refused:
+            if ev := getattr(self, "_events", None):
+                from core.runtime_events import Event, EventKind
+
+                ev.publish(Event(EventKind.PERMISSION, name, "denied", provenance="main"))
             if engine is not None:
                 from core.awareness import is_observable_tool
 
@@ -2644,6 +2726,10 @@ class SierraLive:
                     self._action_history.record(name, operation, status, elapsed)
 
             await asyncio.to_thread(_post_tool_sync)
+            if ev := getattr(self, "_events", None):
+                from core.runtime_events import Event, EventKind
+
+                ev.publish(Event(EventKind.TOOL, name, "done", provenance="main", dedup_key=f"tool:{fc.id}"))
             scheduling = getattr(result, "scheduling", None)
             with self._tool_results_lock:
                 self._turn_tool_results[key] = (response, scheduling)
@@ -4403,8 +4489,14 @@ class SierraLive:
                 print(f"[Knowledge] Refresh failed: {type(exc).__name__}")
             await asyncio.sleep(600)
 
+    def shutdown(self) -> None:
+        if mgr := getattr(self, "_shutdown", None):
+            mgr.shutdown()
+
     async def run(self):
         self._loop = asyncio.get_event_loop()
+        if events := getattr(self, "_events", None):
+            events.attach(self._loop)
         self._knowledge_task = asyncio.create_task(self._refresh_knowledge())
         self._reconnect_event = asyncio.Event()
         self._market_speech = asyncio.Queue()
@@ -4788,6 +4880,7 @@ def main():
             print("[SIERRA] Already running for this project.")
             return
 
+    sierra_ref: list = [None]
     try:
         local_data.prepare(Path(__file__).resolve().parent)
         trading_alerts.prepare()
@@ -4796,6 +4889,7 @@ def main():
         def runner():
             ui.wait_for_api_key()
             sierra = SierraLive(ui)
+            sierra_ref[0] = sierra
             try:
                 asyncio.run(sierra.run())
             except KeyboardInterrupt:
@@ -4804,6 +4898,8 @@ def main():
         threading.Thread(target=runner, daemon=True).start()
         ui.root.mainloop()
     finally:
+        if sierra_ref[0] is not None:
+            sierra_ref[0].shutdown()
         if instance_lock is not None:
             instance_lock.close()
 

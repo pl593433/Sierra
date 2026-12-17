@@ -4,6 +4,7 @@ from __future__ import annotations
 import hmac
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import os
 import secrets
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -15,11 +16,28 @@ from google.auth.transport.requests import AuthorizedSession, Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 
+from core._test_isolation import bootstrap_if_testing
+
+bootstrap_if_testing()
 IDENTITY = ("openid", "https://www.googleapis.com/auth/userinfo.email")
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 AUTH_URL = "https://accounts.google.com/o/oauth2/auth"
 KEYCHAIN = "SIERRA Google integrations"
-DEFAULT_CLIENT = Path.home() / ".sierra" / "credentials" / "google_oauth.json"
+DEFAULT_CLIENT = Path(os.environ["SIERRA_GOOGLE_OAUTH_FILE"]) if os.environ.get("SIERRA_GOOGLE_OAUTH_FILE") else (Path.home() / ".sierra" / "credentials" / "google_oauth.json")
+
+
+class _EphemeralVault:
+    def __init__(self):
+        self._data = {}
+
+    def get_password(self, service, account):
+        return self._data.get((service, account))
+
+    def set_password(self, service, account, value):
+        self._data[(service, account)] = value
+
+    def delete_password(self, service, account):
+        self._data.pop((service, account), None)
 
 
 class GoogleIntegrationError(Exception):
@@ -93,6 +111,9 @@ class GoogleAuth:
     @property
     def store(self):
         if self._store is None:
+            if os.environ.get("SIERRA_DISABLE_KEYCHAIN") == "1":
+                self._store = _EphemeralVault()
+                return self._store
             import keyring
             backend = keyring.get_keyring()
             if backend.__class__.__module__ not in {

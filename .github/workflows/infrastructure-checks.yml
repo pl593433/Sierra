@@ -1,0 +1,54 @@
+name: SIERRA infrastructure checks
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  mocked-infrastructure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install httpx requests ruff bandit psutil
+      - run: python -m compileall -q main.py core actions memory tests
+      - run: >-
+          ruff check --select E9,F63,F7,F82 core/gemini.py core/instant_commands.py
+          core/public_model_request.py core/runtime_metrics.py core/background_tasks.py
+          core/runtime_events.py core/agent_checkpoints.py core/agent_tools.py
+          core/agent_orchestration.py core/agent_planner.py core/security_policy.py
+          core/reliability.py core/workflows.py core/model_orchestration.py
+          core/research_engine.py core/mcp_runtime.py core/a2a_runtime.py
+          core/tool_registry.py core/skill_lifecycle.py core/integration_health.py
+          memory/consolidation.py
+          tests/test_model_routing.py tests/test_model_orchestration.py
+          tests/test_instant_commands.py tests/test_instant_commands_extended.py
+          tests/test_public_model_request.py tests/test_runtime_infrastructure.py
+          tests/test_research_source_boundaries.py tests/test_runtime_events.py
+          tests/test_agent_orchestration.py tests/test_security_policy.py
+          tests/test_reliability_and_workflows.py tests/test_memory_consolidation.py
+          tests/test_dynamic_planning_and_research.py tests/test_mcp_a2a_and_integrations.py
+          tests/test_runtime_end_to_end.py
+      - run: >-
+          python -m unittest tests.test_model_routing tests.test_model_orchestration
+          tests.test_runtime_infrastructure tests.test_public_model_request
+          tests.test_task_progress tests.test_research_source_boundaries
+          tests.test_instant_commands tests.test_instant_commands_extended
+          tests.test_runtime_events tests.test_agent_orchestration
+          tests.test_security_policy tests.test_reliability_and_workflows
+          tests.test_memory_consolidation tests.test_dynamic_planning_and_research
+          tests.test_mcp_a2a_and_integrations tests.test_runtime_end_to_end
+      - run: >-
+          bandit -q -ll core/gemini.py core/instant_commands.py core/public_model_request.py
+          core/runtime_metrics.py core/background_tasks.py core/runtime_events.py
+          core/agent_checkpoints.py core/agent_tools.py core/agent_orchestration.py
+          core/agent_planner.py core/security_policy.py core/reliability.py
+          core/workflows.py core/model_orchestration.py core/research_engine.py
+          core/mcp_runtime.py core/a2a_runtime.py core/tool_registry.py
+          core/skill_lifecycle.py core/integration_health.py memory/consolidation.py
