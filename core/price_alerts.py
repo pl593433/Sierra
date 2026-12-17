@@ -100,7 +100,7 @@ def _candles(client, first, last):
     for row in result.get("candles", []):
         if isinstance(row, list) and len(row) >= 5 and type(row[0]) is int and first <= row[0] <= last:
             close = _number(row[4])
-            if close is not None:
+            if close is not None and close > 0:
                 rows[row[0]] = close
     return rows
 

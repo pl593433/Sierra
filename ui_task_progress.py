@@ -3,7 +3,7 @@
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
-_ACTIVE = {"queued", "running", "paused", "cancelling"}
+_ACTIVE = {"waiting", "queued", "running", "paused", "cancelling"}
 _LABELS = {"done": "Complete", "failed": "Failed", "cancelled": "Cancelled", "incomplete": "Incomplete"}
 
 

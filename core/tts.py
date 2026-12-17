@@ -494,7 +494,8 @@ class PiperTTSEngine:
         if not text.strip():
             return
         if self._fallback is not None and any("\u0900" <= char <= "\u097f" for char in text):
-            self._fallback.speak(text)
+            if self._fallback.speak(text) is False:
+                raise RuntimeError("Fallback voice playback failed")
             return
         try:
             samples, sample_rate = synthesize(text)
@@ -502,7 +503,8 @@ class PiperTTSEngine:
             if self._fallback is None:
                 raise
             print("[TTS] Piper unavailable. Using the default offline voice.")
-            self._fallback.speak(text)
+            if self._fallback.speak(text) is False:
+                raise RuntimeError("Fallback voice playback failed")
             return
         _play_np(samples, sample_rate)
 
@@ -562,7 +564,7 @@ class TTSPlayer:
         text:     str,
         on_start: Optional[Callable] = None,
         on_done:  Optional[Callable] = None,
-    ) -> None:
+    ) -> bool:
         """Synthesise and play text. BLOCKING – call from a dedicated thread."""
         try:
             with self._lock:
@@ -584,8 +586,11 @@ class TTSPlayer:
                     speak_plan(plan)
                 else:
                     self._engine.speak(plan.spoken_text)
+                return True
+            return False
         except Exception as e:
             print(f"[TTS] Error: {e}")
+            return False
         finally:
             with self._lock:
                 self._playing = False

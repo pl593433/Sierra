@@ -254,15 +254,18 @@ def check(config, now, client=None):
         "candle": candle, "observed": observed, "chart": chart, "option": option,
         "chart_checks": chart_checks, "option_checks": option_checks,
     }
+    changed = (not prior or datetime.fromtimestamp(prior[0], IST).date() != local.date()
+               or status != prior[1])
     with sqlite3.connect(HISTORY) as db:
         inserted = db.execute(
             "INSERT OR IGNORE INTO checks VALUES (?, ?, ?, ?, ?)",
             (strategy, candle, observed, status, json.dumps(snapshot)),
         ).rowcount
-    if not inserted:
-        return None
-    changed = (not prior or datetime.fromtimestamp(prior[0], IST).date() != local.date()
-               or status != prior[1])
+        if not inserted:
+            return None
+        if changed:
+            from core.monitor_delivery import stage
+            stage(db, config, snapshot)
     return snapshot, changed
 
 

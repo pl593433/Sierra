@@ -476,6 +476,8 @@ def refresh_intrabar(config, feed, *, db_path=evidence.DB, now=None):
         state = report["intrabar"]
         alert = _alert(db, report["watch"], report, {"intrabar": previous}, observed, closed=False)
         if alert:
+            from core.monitor_delivery import stage
+            stage(db, config, alert, report)
             report["alerts"] = evidence.alerts(db, report["watch"])
         current_ids = [(row["version"], row["state"], tuple(row["probabilities"])) for row in state["anticipation"]]
         old_ids = [(row["version"], row["state"], tuple(row["probabilities"])) for row in previous.get("anticipation", [])]
@@ -642,6 +644,9 @@ def poll(config, *, now=None, client=None, db_path=evidence.DB, feed=None):
                                          if view["usable"] else {})
             _develop(config, report, db, feed, observed)
         alert = _alert(db, watch, report, previous, observed)
+        if alert:
+            from core.monitor_delivery import stage
+            stage(db, config, alert, report)
         report["information"] = context
         report["alerts"] = evidence.alerts(db, watch)
         report["history"] = evidence.history(db, watch)

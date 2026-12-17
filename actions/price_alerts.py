@@ -13,7 +13,7 @@ def handle(parameters, player=None):
             if not conditions:
                 return "Specify the Nifty alert level and whether it is above or below."
             rows = price_alerts.save_levels(conditions)
-            intro = "Sierra checks completed one-minute Nifty closes while the app is running, including assistant sleep."
+            intro = "Saved for completed one-minute Nifty closes while Sierra runs. Verify coverage separately."
         elif action == "cancel":
             identifier = args.get("id")
             if type(identifier) is not int or not price_alerts.cancel_level(identifier):
@@ -35,7 +35,7 @@ def handle(parameters, player=None):
 TOOL = {
     "name": "price_alerts",
     "description": (
-        "Create, check or cancel saved Nifty 50 index price alerts. Use for explicit 'alert me if it breaks', "
+        "Only for Nifty 50 index, never Bank Nifty, other instruments, intrabar touches or different timeframes. Ask for clarification if needed. Create, check or cancel saved Nifty 50 index price alerts. Use for explicit 'alert me if it breaks', "
         "'crosses', 'sustains above/below', or 'what happened to my price alert' requests in any language. "
         "Map upper and lower levels to above and below. Uses completed one-minute closes for the current "
         "regular session and emits one notification per level. Tell the user the returned status and never "

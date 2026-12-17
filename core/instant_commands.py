@@ -38,7 +38,7 @@ _TASK_LIST = frozenset({
 })
 _TASK_STATUS = re.compile(r"(?:background )?task status(?: #?([1-9][0-9]{0,8}))?")
 _CONTEXT_TASK = re.compile(
-    r"(?:check (?:that|the same|last) task(?: again)?|same task status|us task ka status(?: batao)?|phir se task check karo)"
+    r"(?:check (?:that|the same|last) task(?: again)?|same task status|uska kya hua|us ka kya hua|उसका क्या हुआ|wahi wala kaam|us task ka status(?: batao)?|phir se task check karo)"
 )
 _WAKE_PREFIX = re.compile(r"^(?:(?:hey|ok|hello) )?sierra(?=[:,! ]|$)[:,! ]*")
 

@@ -59,6 +59,9 @@ from google import genai
 from google.genai import types
 from ui import SierraUI
 from actions import conversation_emotion
+from core import continuity, monitor_delivery
+from core.activity import Activity
+from core.dispatch import Dispatcher
 from core import alert_voice, local_data, market_alert_delivery, price_alerts, reminders, trading_alerts
 from memory.learning import learning
 from memory.config_manager import get_low_power_mode
@@ -479,11 +482,11 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "background_task",
-        "description": "List background tasks, check progress, or cancel a task. Use when Sir asks how much is done, what is running, or to stop a queued or running task.",
+        "description": "List tasks, check progress, pause, resume, prioritize queued work or cancel. Require an explicit request for changes.",
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action": {"type": "STRING", "enum": ["list", "status", "cancel", "pause", "resume"]},
+                "action": {"type": "STRING", "enum": ["list", "status", "cancel", "pause", "resume", "prioritize"]},
                 "task_id": {"type": "INTEGER", "description": "Number from the task list. Omit for the most recent status, or to cancel the only active task."},
             },
             "required": ["action"],
@@ -763,9 +766,15 @@ class SierraLive:
         self._a2a = A2APeerRegistry(enabled=False, events=self._events)
         self._working_memory = WorkingMemory()
         self._shutdown.register("mcp_disconnect", self._mcp.disconnect_all)
+        self.activity = Activity(local_data.DATA_DIR / "Activity" / "activity.sqlite3")
+        self.continuity = continuity.Continuity()
+        if get_cognitive_preferences().get("memory_continuation", True):
+            self.continuity.restore(local_data.HISTORY_FILE)
+        self._price_error = ""
         self._background = BackgroundTasks(self._background_finished, observe=self._awareness.observe_task,
                                            progress=getattr(self.ui, "show_task_progress", None),
-                                           progress_kinds=LONG_JOB_KINDS, events=self._events)
+                                           progress_kinds=LONG_JOB_KINDS, events=self._events, journal=self.activity)
+        self.ui.activity_runtime = self
         prog_intelligence.bind_background_runner(self._background)
         self.ui.whatsapp_tasks = self._background
         self.ui.announce_whatsapp_call = self._announce_whatsapp_call
@@ -997,11 +1006,7 @@ class SierraLive:
             self.ui.set_state("LISTENING")
             self.ui.write_log("SYS: Listening for offline command...")
 
-            # Do not talk over a command that followed the wake phrase.
-            if acknowledge and not initial_audio:
-                await asyncio.to_thread(self._speak_offline, "Sir, I am listening.")
-                await asyncio.sleep(0.2)
-
+            # The listening indicator acknowledges attention without speaking over a command.
             # Record and recognize command using local Vosk / STT
             user_text = await asyncio.to_thread(
                 self._offline_recognizer.listen_command,
@@ -1044,9 +1049,11 @@ class SierraLive:
                     local_data.record("Sierra", reply)
                     await asyncio.to_thread(self._speak_offline, reply)
                     return
+                self.continuity.user(user_text)
                 learning.observe(user_text)
                 reply = await asyncio.to_thread(self._offline_agent.execute_text_command, user_text)
                 reply, _, _ = await asyncio.to_thread(self._validate_and_fix_trading_reply, reply)
+                self.continuity.answer(reply)
                 self.ui.write_log(f"Sierra: {reply}")
                 local_data.record("Sierra", reply)
                 if reply:
@@ -1277,6 +1284,8 @@ class SierraLive:
             loop.call_soon_threadsafe(self.wake, "wake word")
 
     def wake(self, reason: str = "wake word") -> None:
+        if state := getattr(self, "continuity", None):
+            state.wake(bool(self.activity.pending()))
         if self._awake:
             return
         with self._tool_results_lock:
@@ -1289,6 +1298,8 @@ class SierraLive:
     def sleep(self, reason: str = "timeout") -> None:
         if not self._awake:
             return
+        if getattr(self, "continuity", None) and (self._is_speaking or self._learning_voice_busy):
+            self.continuity.interrupt()
         self._awake = False
         self._clear_wake_audio()
         self.set_speaking(False)
@@ -1902,6 +1913,12 @@ class SierraLive:
             from core import instant_commands, runtime_metrics
 
             started = time.monotonic()
+            edit = re.fullmatch(r"(pause|resume|prioritize|cancel) task #?([1-9]\d{0,8})[.!]?", text.strip(), re.I)
+            if edit:
+                self._last_user_speech = started
+                reply = self._background.command(edit[1].lower(), int(edit[2]))
+                self.ui.show_content("Tasks", reply)
+                return
             if command := instant_commands.classify(text):
                 self._last_user_speech = time.monotonic()
                 try:
@@ -2114,6 +2131,10 @@ class SierraLive:
         if self.session is not session:
             return
         parts = [{"text": text}]
+        if state := getattr(self, "continuity", None):
+            state.user(text)
+            if (context := state.context()) and get_cognitive_preferences().get("memory_continuation", True):
+                parts.append({"text": context})
         self._learning_typed_request = text
         engine = getattr(self, "_awareness", None)
         if engine is not None and (hint := engine.delivery_hint()):
@@ -2200,6 +2221,8 @@ class SierraLive:
 
     def interrupt(self) -> None:
         """Stop SIERRA mid-speech and reopen the microphone."""
+        if state := getattr(self, "continuity", None):
+            state.interrupt()
         self._playback_generation += 1
         self._alert_voice_stop.set()
         if self._tts_player.is_playing:
@@ -2291,14 +2314,13 @@ class SierraLive:
                 f"{self._current_app_context}. Carry this into a short follow-up "
                 "unless they name a different app.\n\n"
             )
-        if self._session_log:
-            recent = "\n".join(self._session_log[-6:])
-            identity_ctx += (
-                "[RECENT CONVERSATION CONTEXT]\n"
-                "Continue naturally from these recent local turns when relevant. "
-                "Do not recite or summarize them unless asked:\n"
-                f"{recent}\n\n"
-            )
+        if state := getattr(self, "continuity", None):
+            if get_cognitive_preferences().get("memory_continuation", True):
+                identity_ctx += state.context(reconnect=True) + "\n"
+            identity_ctx += ("Local task snapshot at connect. Check background_task for current status. "
+                             + json.dumps(self.activity.context()) + "\n")
+            identity_ctx += ("A wake is attention only. Never automatically greet or offer assistance. "
+                             "Resume an interrupted topic when asked.\n")
 
         security_ctx = (
             "[DEVICE SIGN-IN SECURITY]\n"
@@ -2528,13 +2550,116 @@ class SierraLive:
         self._action_history.record("undo", status=status)
         return result
 
+    def _show_approval(self, title, detail):
+        self.ui.show_confirm(title, detail)
+        ticket = confirm_gate.pending_ticket()
+        if ticket and getattr(self, "activity", None):
+            try:
+                self.activity.post(f"approval:{ticket}", "Approval required",
+                                   "Review the active confirmation in Sierra.", priority=2,
+                                   until=time.time()+confirm_gate.TIMEOUT_SECONDS)
+            except sqlite3.Error:
+                self.ui.write_log("SYS: Approval visible but notification storage unavailable.")
+
+    def _research_work(self, args):
+        def work():
+            from core.workflows import _verified_note
+            result = self._action_registry.run("web_search", args, {"player": self.ui})
+            if not isinstance(result, str) or not result.startswith("Saved to: "):
+                return {"status": "failed", "message": str(result)}
+            _verified_note(result)
+            return result
+        return work
+
+    def _recover_work(self, kind, query):
+        from memory.consolidation import validate_memory_candidate
+        from core.financial_policy import denial
+
+        if (kind == "web_search" and self._action_registry.has(kind) and len(query) <= 300
+                and get_cognitive_preferences().get("background_tasks_allowed", True)
+                and validate_memory_candidate(query, source_kind="user")[0]
+                and not denial(kind, {"query": query}, query) and "://" not in query):
+            return self._research_work({"mode": "research", "query": query})
+
+    def _queue_research(self, args):
+        from core.instant_commands import record_context
+
+        if not get_cognitive_preferences().get("background_tasks_allowed", True):
+            return "Background tasks are disabled. No research was scheduled."
+        query = str(args.get("query", "")).strip()
+        if not query and not args.get("document_path"):
+            return "Specify a public research topic."
+        resume = None
+        if query and not args.get("document_path") and self._recover_work("web_search", query):
+            resume = query
+        identifier, message = self._background.enqueue(
+            "web_search", "Research", self._research_work(dict(args)), lane="research",
+            intent=monitor_delivery.key_for(args), resume=resume)
+        if identifier:
+            record_context(task_id=identifier)
+        return message
+
+    def _sync_topics(self):
+        keys = set()
+        for topic in list_monitors():
+            key = "topic:" + monitor_delivery.key_for(topic)
+            keys.add(key)
+            self.activity.watch(key, topic, "daily news check", repeat=True)
+        self.activity.reconcile("topic:", keys)
+
+    def _sync_reminders(self):
+        for row in reminders.pending():
+            self.activity.watch(f"reminder:{row['id']}", "Reminder " + reminders.local_time(row["due"]),
+                                "scheduled")
+
+    def _registration(self, name, args, response):
+        result = str(response.get("result", ""))
+        receipts = self.continuity.receipts
+        if matched := re.match(r"Task (\d+) queued:", result):
+            from core.instant_commands import record_context
+            record_context(task_id=int(matched[1]))
+            if self._background.task_state(int(matched[1])) in {"queued", "running", "waiting", "paused"}:
+                receipts.add("task")
+        if name == "manage_monitor":
+            self._sync_topics()
+            if args.get("action") == "add" and result.startswith(("Now monitoring:", "Already monitoring:")):
+                if getattr(self, "_topics_task", None) and not self._topics_task.done():
+                    receipts.add("monitor")
+                    response["result"] = result + " Daily news headlines only while Sierra runs."
+                else:
+                    response["result"] = "Topic saved but the daily news worker is unavailable."
+        elif name == "reminder" and args.get("action") != "status" and result.startswith("Reminder #"):
+            self._sync_reminders()
+            if getattr(self, "_reminders_task", None) and not self._reminders_task.done():
+                receipts.add("reminder")
+            else:
+                response["result"] = result + " Reminder worker unavailable."
+        elif name == "price_alerts":
+            running = bool(getattr(self, "_price_alerts_task", None) and not self._price_alerts_task.done())
+            if running and args.get("action") == "add" and result.startswith("Saved"):
+                try:
+                    trading_alerts.FyersMarketData()
+                except trading_alerts.AlertUnavailable as exc:
+                    self._price_error = str(exc)
+            ids = monitor_delivery.sync_levels(self.activity, worker=running, error=self._price_error)
+            if args.get("action") != "cancel":
+                saved = [int(i) for i in re.findall(r"#(\d+) Nifty", result)]
+                if saved and all(i in ids for i in saved):
+                    response["result"] = result + " Worker running. Recent FYERS closes verified."
+                    if args.get("action") == "add":
+                        receipts.add("monitor")
+                elif saved:
+                    response["result"] = result + " Coverage unverified. " + (
+                        self._price_error or "Waiting for fresh FYERS data." if running else "Worker unavailable.")
+
     def _background_finished(self, job):
         self._action_history.record(job.kind, "background", f"task {job.id} {job.status}")
         summary = f"Task {job.id} {job.status}: {job.title}"
-        if job.result:
+        if job.result and job.kind not in {"whatsapp_personal", "x_personal"}:
             summary += f" — {job.result.splitlines()[0][:180]}"
-        self.ui.write_log(f"SYS: {summary}")
-        if job.status in {"done", "failed"} and get_local_alert("tasks"):
+        if not getattr(self, "activity", None):
+            self.ui.write_log(f"SYS: {summary}")
+        if not getattr(self, "activity", None) and job.status in {"done", "failed"} and get_local_alert("tasks"):
             if engine := getattr(self, "_awareness", None):
                 engine.task_notification_delivered(job.id)
             self.ui.notify_local("Task finished" if job.status == "done" else "Task failed",
@@ -2544,7 +2669,10 @@ class SierraLive:
                 "web_search": "RESEARCH", "workflow_run": "WORKFLOW", "skill_ingestion": "SKILLS",
                 "asde": "DEVELOPMENT", "agent_run": "AGENTS",
             }.get(job.kind, "FILE ANALYSIS")
-            self.ui.show_content(f"{label} — {job.title}", job.result)
+            if not getattr(self, "activity", None) or not (
+                    self._learning_voice_busy or self._learning_typed_request or self._is_speaking or not self._awake
+                    or self._awareness._proactive_pause(get_cognitive_preferences())):
+                self.ui.show_content(f"{label} — {job.title}", job.result)
 
     def _queue_workflow(self, args: dict):
         title = " ".join(str(args.get("title") or "Workflow").split())[:140]
@@ -2660,6 +2788,9 @@ class SierraLive:
 
         refused = denial(name, args, source, plugin=self._plugin_registry.has(name))
         if refused:
+            if getattr(self, "activity", None):
+                self.activity.post(f"security:{int(time.time()//60)}", "Security warning",
+                                   "A restricted financial action was blocked.", priority=2)
             if ev := getattr(self, "_events", None):
                 from core.runtime_events import Event, EventKind
 
@@ -2674,10 +2805,30 @@ class SierraLive:
             return types.FunctionResponse(id=fc.id, name=name, response={
                 "result": "WhatsApp recipient mismatch. The user said Didi. Use the exact chat Didi without adding a first name, or ask for clarification."
             })
+        if name == "price_alerts" and args.get("action") == "add":
+            request = awareness_voice_text or development_text or source
+            if not monitor_delivery.matches_level_request(request, args):
+                return types.FunctionResponse(id=fc.id, name=name, response={"result":
+                    "No alert registered. This tool supports only one-shot Nifty 50 index alerts "
+                    "on completed one-minute closes. Clarify the instrument, numeric level and direction."})
+        if name == "price_alerts" and args.get("action") == "cancel":
+            direct = awareness_voice_text or development_text or self._learning_typed_request
+            if (not re.search(r"cancel|remove|delete|band|बंद|रद्द", direct, re.I)
+                    or type(args.get("id")) is not int
+                    or not re.search(rf"(?<!\d){args.get('id')}(?!\d)", direct)
+                    or re.search(r"don't|do not|mat |मत ", direct, re.I)):
+                return types.FunctionResponse(id=fc.id, name=name, response={"result":
+                    "Specify the Nifty alert number to cancel. Nothing changed."})
+        if name == "background_task" and args.get("action") in {"pause", "resume", "cancel", "prioritize"}:
+            direct = awareness_voice_text or development_text or self._learning_typed_request
+            if (not continuity.authorized_change(direct, args)
+                    or ("research" in direct.casefold() and args.get("task_id") is None)):
+                return types.FunctionResponse(id=fc.id, name=name, response={
+                    "result": "Please specify the exact operation and task number. Nothing changed."})
         key = name + ":" + json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
         with self._tool_results_lock:
             cached = self._turn_tool_results.get(key)
-        if cached is not None:
+        if cached is not None and name != "background_task":
             response, scheduling = cached
             kwargs = {"scheduling": scheduling} if scheduling else {}
             print(f"[SIERRA] ↩ Skipped duplicate tool call: {name}")
@@ -2689,7 +2840,7 @@ class SierraLive:
         self._learning_tool_count += 1
         try:
             background = getattr(self, "_background", None)
-            progress_title = foreground_progress_title(name, args)
+            progress_title = None if name == "web_search" else foreground_progress_title(name, args)
             with (background.track(progress_title) if background and progress_title else nullcontext()) as finish:
                 result = await self._execute_tool_once(fc)
                 if finish is not None:
@@ -2699,6 +2850,12 @@ class SierraLive:
         elapsed = time.monotonic() - started
         response = getattr(result, "response", None)
         if isinstance(response, dict):
+            if (getattr(self, "continuity", None) and (name in {"manage_monitor", "price_alerts", "reminder"}
+                    or str(response.get("result", "")).startswith("Task "))):
+                try:
+                    await asyncio.to_thread(self._registration, name, args, response)
+                except (OSError, sqlite3.Error):
+                    response["result"] = "Could not verify notification registration. Check status before retrying."
             def _post_tool_sync() -> None:
                 if engine is not None:
                     from core.awareness import is_observable_tool
@@ -2913,6 +3070,8 @@ class SierraLive:
                     result = "No recent folder is known. Name the folder or open it first."
                 elif is_research and args.get("compare_document") and not args.get("document_path"):
                     result = "Upload a PDF or provide its path first."
+                elif is_research:
+                    result = await asyncio.to_thread(self._queue_research, args)
                 else:
                     _ctx = {"player": self.ui, "speak": self.speak,
                             "response": None, "session_memory": None}
@@ -3360,9 +3519,9 @@ class SierraLive:
         )
 
     def _announce_whatsapp_call(self, message):
-        if self._loop and hasattr(self, "_market_speech"):
-            self._loop.call_soon_threadsafe(self._market_speech.put_nowait, message)
-        self.ui.notify_local("WhatsApp Call", message)
+        self.activity.post(f"call:{int(time.time()//30)}", "WhatsApp Call",
+                           "Incoming WhatsApp call", "Incoming WhatsApp call.",
+                           priority=2, until=time.time()+20)
 
     async def _open_x_direct(self, page):
         result = await asyncio.to_thread(x_personal.direct_safari_open, page)
@@ -3381,6 +3540,9 @@ class SierraLive:
 
         print("[SIERRA] 👂 Recv started")
         out_buf, in_buf = [], []
+        state = getattr(self, "continuity", None)
+        held_audio = []
+        overflow = False
         last_voice_request = ""
         last_learning_voice = ""
         voice_transcription_finished = False
@@ -3437,6 +3599,8 @@ class SierraLive:
                     # Wait for the image analysis before playing a camera answer.
                     awaiting_camera = camera_intent(current_voice) in {"casual", "hand", "detailed"}
                     if response.data:
+                        request = (current_voice or self._learning_typed_request or last_voice_request) if state else ""
+                        guard = state and (state.attention(request) or continuity.promise_risk(request))
                         if (self._interrupted or x_open_handled or vscode_handled or trading_handled
                                 or confirmation_reply_turn or awaiting_camera):
                             pass  # The app handles deterministic/confirmation replies directly.
@@ -3453,10 +3617,15 @@ class SierraLive:
                                 first_audio_at = time.monotonic()
                             _SLICE = 2400
                             for _i in range(0, len(_audio_data), _SLICE):
-                                self.audio_in_queue.put_nowait(
-                                    (_audio_data[_i : _i + _SLICE],
-                                     first_audio_at if _i == 0 and first_packet else None)
-                                )
+                                packet = (_audio_data[_i : _i + _SLICE],
+                                          first_audio_at if _i == 0 and first_packet else None)
+                                if guard or held_audio:
+                                    if len(held_audio) < 1200:
+                                        held_audio.append(packet)
+                                    else:
+                                        overflow = True
+                                else:
+                                    self.audio_in_queue.put_nowait(packet)
 
                     if response.server_content:
                         sc = response.server_content
@@ -3487,6 +3656,8 @@ class SierraLive:
                             if txt:
                                 self._learning_voice_busy = True
                                 if not in_buf:
+                                    if state:
+                                        state.receipts.clear()
                                     camera_ticket = camera_service.ticket()
                                     last_learning_voice = ""
                                     awareness_mode_reply = None
@@ -3594,6 +3765,27 @@ class SierraLive:
                                         self._market_speech.put_nowait(det_reply)
 
                         if sc.turn_complete:
+                            if state:
+                                request = " ".join(in_buf) or self._learning_typed_request or last_voice_request
+                                if self._interrupted or sc.interrupted:
+                                    state.interrupt()
+                                elif state.attention(request):
+                                    state.wake(bool(self.activity.pending()))
+                                    out_buf.clear()
+                                    in_buf.clear()
+                                elif not (confirmation_reply_turn or trading_handled or vscode_handled or x_open_handled):
+                                    reply = " ".join(out_buf)
+                                    if (overflow or (held_audio and not reply)
+                                            or continuity.unsupported(reply, state.receipts)):
+                                        out_buf[:] = [continuity.limitation(request)]
+                                        self._visemes.reset()
+                                        if self._awake and not self.ui.muted:
+                                            self._market_speech.put_nowait(out_buf[0])
+                                    else:
+                                        for packet in held_audio:
+                                            self.audio_in_queue.put_nowait(packet)
+                                held_audio.clear()
+                                overflow = False
                             self._learning_voice_busy = False
                             awareness_mode_reply = None
                             x_open_handled = False
@@ -3648,6 +3840,8 @@ class SierraLive:
                                             self._proactive.record_feedback("more_casual")
                                         elif any(k in low_in for k in ("band", "chup", "disturb", "important", "focus")):
                                             self._proactive.record_feedback("less_interruption")
+                                if state and not sc.interrupted and not handled_confirmation_in_response:
+                                    state.user(full_in, new=False)
                                 last_voice_request = full_in
                                 self._learning_typed_request = ""
                                 if (voice_transcription_finished is not False and not sc.interrupted
@@ -3690,6 +3884,8 @@ class SierraLive:
                                     if hasattr(self, "_market_speech"):
                                         self._market_speech.put_nowait(corrected_out)
                                 self._learning_typed_request = ""
+                                if state and not sc.interrupted:
+                                    state.answer(full_out)
                                 self._last_out_logged = full_out
                                 self.ui.write_log(f"{self._asst_name}: {full_out}")
                                 self._session_log.append(f"{self._asst_name}: {full_out}")
@@ -3883,6 +4079,7 @@ class SierraLive:
                     wait_seconds=0.07 if starting else 0,
                     turn_done=self._turn_done_event, interrupted=interrupted,
                 )
+                await self._market_speech_idle.wait()
                 if collected is None:
                     continue
                 batch, first_packet_at = collected
@@ -3953,31 +4150,23 @@ class SierraLive:
             return
         now = datetime.now()
         today = now.date().isoformat()
-        if get_last_daily_greeting_date() == today:
+        if (get_last_daily_greeting_date() == today or self.continuity.attention_only
+                or time.time()-self.continuity.meaningful < 1800 or self.activity.pending() or self.ui.muted):
             return
-        hour = now.hour
-        if 5 <= hour < 12:
-            greeting = "Subah bakhair."
-        elif 12 <= hour < 17:
-            greeting = "Dopahar mubarak."
-        elif 17 <= hour < 21:
-            greeting = "Shaam bakhair."
-        else:
-            greeting = "Shab bakhair."
-        save_last_daily_greeting_date(today)
         if self._turn_done_event:
             self._turn_done_event.clear()
         await self.session.send_client_content(
             turns={
                 "role": "user",
                 "parts": [{"text": (
-                    f'Say this brief first-greeting naturally: "{greeting}". '
-                    "You may add one short, situation-aware warm sentence or light joke, "
-                    "but do not repeatedly say Sir and do not call any tools."
+                    f"Local time is {now:%H:%M}. Give a single understated greeting in the user's "
+                    "preferred language. No title, introduction, offer of help or tool call."
                 )}],
             },
             turn_complete=True,
         )
+        self.continuity.greeted = time.time()
+        save_last_daily_greeting_date(today)
         print("[SIERRA] Startup greeting sent.")
 
     # ── Session memory ──────────────────────────────────────────────────────────
@@ -4017,26 +4206,20 @@ class SierraLive:
         while True:
             await asyncio.sleep(10)
             alert = await asyncio.to_thread(self._sys_monitor.check)
-            if not alert or not self.session or not self._awake:
-                continue
-            # Wake-word sessions are explicitly user-invoked. Background alerts
-            # must not start a spoken exchange while the user is with others.
-            if self._wake_enabled:
-                continue
-            # Don't interrupt an active conversation
-            with self._speaking_lock:
-                speaking = self._is_speaking
-            if speaking or (time.monotonic() - self._last_user_speech) < 10:
-                continue
-            try:
-                await self.session.send_client_content(
-                    turns={"role": "user", "parts": [{"text": alert}]},
-                    turn_complete=True,
-                )
-            except Exception as e:
-                print(f"[Monitor] ⚠️ Could not send alert: {e}")
+            if alert:
+                facts = [line.split(" Warn the user")[0].split(" Briefly inform")[0].strip()
+                         for line in alert.split("[SYSTEM_ALERT]") if line.strip()]
+                message = " ".join(facts)
+                self.activity.post(f"system:{time.time_ns()}", "System monitor", message,
+                                   "" if self._wake_enabled else message, until=time.time()+120)
 
     # ── Background monitor ──────────────────────────────────────────────────────
+
+    def _publish_headline(self, topic, alert):
+        key = "topic:" + monitor_delivery.key_for(topic)
+        self.activity.post(key + ":" + monitor_delivery.key_for(alert),
+                           "Sierra Monitor Alert", alert, "New headline for a monitored topic.",
+                           owner=key)
 
     async def _run_background_monitor(self) -> None:
         """Check user-configured topics once per day and deliver alerts reliably.
@@ -4046,22 +4229,10 @@ class SierraLive:
         notification is the fallback when Sierra is asleep, in wake-word mode,
         or otherwise busy.
         """
-        await asyncio.sleep(300)          # wait 5 min after startup before first check
         while True:
             try:
-                alerts = await asyncio.to_thread(monitor_check_all)
-                for alert in alerts:
-                    # Deliver immediately through the OS/UI path. This is not
-                    # gated by session, awake state, wake-word mode, or recent
-                    # speech, all of which are transient conversation state.
-                    title = "Sierra Monitor Alert"
-                    message = alert.replace("[MONITOR_ALERT] ", "", 1).splitlines()[0][:240]
-                    self.ui.write_log(f"SYS: {title} — {message}")
-                    self.ui.show_content(title, alert)
-                    self.ui.notify_local(title, message)
-                    self._market_speech.put_nowait(f"Sierra monitor alert. {message}")
-                    print("[SIERRA] Monitor alert delivered.")
-                    await asyncio.sleep(6)   # gap between consecutive alerts
+                await asyncio.to_thread(self._sync_topics)
+                await asyncio.to_thread(monitor_check_all, self._publish_headline)
             except Exception as e:
                 print(f"[Monitor] ⚠️ Background check error: {e}")
             await asyncio.sleep(1800)     # check every 30 minutes
@@ -4265,9 +4436,11 @@ class SierraLive:
                             notices = await asyncio.to_thread(self._observe_trading_report, report)
                             if not alert and notices and notices[0].get("priority", 0) >= 80:
                                 alert = {"kind": f"context/{notices[0]['kind']}", "message": notices[0]["message"]}
-                            await self._deliver_trading_intelligence(config, alert)
+                            await self._deliver_trading_intelligence(config, alert, report=report)
                         delay = min(max(1, next_poll-time.monotonic()), (8 if low_power else 3) if live else 15)
-                    elif was_enabled:
+                    elif was_enabled or previous_config is None:
+                        if hasattr(self, "activity"):
+                            self.activity.reconcile("intel:", set())
                         was_enabled = False
                         await asyncio.to_thread(feed.stop)
                         self.ui.refresh_trading_intelligence("Monitoring off. Open Trading Intelligence to view the cached assessment.")
@@ -4277,13 +4450,18 @@ class SierraLive:
                     await asyncio.to_thread(feed.stop)
                     previous_config = None
                     if not bad_config:
+                        self.activity.post(f"intel:error:{int(time.time()//300)}", "Monitoring interrupted",
+                                           "Check Trading Intelligence settings and data connection.", priority=2)
                         self.ui.refresh_trading_intelligence("Monitoring delayed. Check the local configuration and storage.")
                         bad_config = True
                 await asyncio.sleep(delay)
         finally:
             await asyncio.to_thread(feed.stop)
 
-    async def _deliver_trading_intelligence(self, config, alert):
+    async def _deliver_trading_intelligence(self, config, alert, *, report=None):
+        if report is not None:
+            await asyncio.to_thread(monitor_delivery.intelligence, self.activity, config, report, alert)
+            return
         if not alert:
             return
         from actions.proactive import _in_quiet_hours
@@ -4312,61 +4490,75 @@ class SierraLive:
                 self._market_speech_idle.set()
 
     async def _run_trading_alerts(self):
-        last_error = ""
         while True:
+            config = {}
             try:
                 now = datetime.now().astimezone()
                 config = await asyncio.to_thread(trading_alerts.load_strategy)
                 if now.second >= 3:
                     result = await asyncio.to_thread(trading_alerts.check, config, now)
-                    if result:
-                        snapshot, changed = result
-                        last_error = ""
-                        if changed:
-                            title = "FYERS Trading Alert"
-                            message = f"{snapshot['option_symbol']} · {snapshot['status']}"
-                            await self._deliver_desktop_alert(
-                                title, message, trading_alerts.describe(snapshot),
-                                f"FYERS trading alert. {snapshot['option_symbol']}. Status: {snapshot['status']}.",
-                            )
-            except (ValueError, OSError, KeyError, TypeError) as exc:
-                message = (str(exc) if isinstance(exc, trading_alerts.AlertUnavailable)
-                           else "Check the local FYERS strategy configuration.")
-                if message != last_error:
-                    self.ui.write_log(f"SYS: FYERS check unverified — {message}")
-                    self.ui.show_content("FYERS Trading Alert", f"UNVERIFIED\n{message}")
-                    last_error = message
+                    await asyncio.to_thread(monitor_delivery.strategy, self.activity, config, result)
+            except Exception as exc:
+                message = str(exc) if isinstance(exc, trading_alerts.AlertUnavailable) else type(exc).__name__
+                try:
+                    await asyncio.to_thread(monitor_delivery.strategy, self.activity, config, error=message)
+                except Exception as error:
+                    self.ui.write_log(f"ERR: Strategy check delayed · {type(error).__name__}")
             await asyncio.sleep(10)
 
+    async def _watch_coverage(self):
+        from core import trading_evidence
+        last = time.time()
+        while True:
+            for path in (trading_evidence.DB, trading_alerts.HISTORY):
+                try:
+                    await asyncio.to_thread(monitor_delivery.drain, self.activity, path)
+                except Exception as exc:
+                    self.ui.write_log(f"SYS: Market alert recovery pending ({type(exc).__name__})")
+            await asyncio.sleep(30)
+            now = time.time()
+            if now-last > 90:
+                self.activity.monitoring_gap("Sierra was suspended. Check the last verified timestamp.")
+            last = now
+
     async def _run_price_alerts(self):
-        last_error = ""
         while True:
             try:
                 await asyncio.to_thread(price_alerts.check_levels)
-                last_error = ""
+                self._price_error = ""
             except Exception as exc:
-                message = str(exc) if isinstance(exc, trading_alerts.AlertUnavailable) else type(exc).__name__
-                if message != last_error:
-                    self.ui.write_log(f"SYS: Nifty price check delayed — {message}")
-                    last_error = message
+                self._price_error = str(exc) if isinstance(exc, trading_alerts.AlertUnavailable) else type(exc).__name__
             try:
-                rows = await asyncio.to_thread(price_alerts.pending_notifications)
-                for row in rows:
-                    message = price_alerts.describe(row)
-                    await self._deliver_desktop_alert(
-                        "Nifty Price Alert", message, message, market_alert_delivery.price_announcement(row),
-                    )
-                    await asyncio.to_thread(price_alerts.mark_announced, row["id"])
+                await asyncio.to_thread(monitor_delivery.sync_levels, self.activity, error=self._price_error)
             except Exception as exc:
-                self.ui.write_log(f"ERR: Nifty alert delivery — {type(exc).__name__}")
+                self.ui.write_log(f"ERR: Nifty alert delivery · {type(exc).__name__}")
             await asyncio.sleep(15)
 
-    async def _deliver_desktop_alert(self, title, message, details, speech):
-        self.ui.write_log(f"SYS: {title} — {message}")
-        self.ui.show_content(title, details)
-        self._market_speech.put_nowait(speech)
-        if not await asyncio.to_thread(market_alert_delivery.notify_macos, title, message):
-            self.ui.notify_local(title, message)
+    async def _announce_event(self, row, dispatcher):
+        # Keep Trading Intelligence and generic task status on the local macOS voice.
+        local = row["owner"].startswith(("intel:", "task:")) and _platform.system() == "Darwin"
+        if not local:
+            pcm = await alert_voice.synthesize(row["speech"], api_key=_get_api_key(),
+                                               model=LIVE_MODEL, voice_name=get_voice())
+        if dispatcher.busy() or dispatcher.permission(row) != "send" or not self.activity.rows(
+                "SELECT id FROM notices WHERE id=? AND ack IS NULL", row["id"]):
+            return False
+        self._alert_voice_stop.clear()
+        self._market_speech_playing = True
+        self._market_speech_idle.clear()
+        try:
+            self.ui.set_state("SPEAKING")
+            if local:
+                if not await asyncio.to_thread(self._tts_player.speak, row["speech"]):
+                    return False
+            else:
+                await asyncio.to_thread(self._play_alert_voice, pcm)
+            await asyncio.sleep(0.3)
+            return not self._alert_voice_stop.is_set()
+        finally:
+            self._market_speech_playing = False
+            self._market_speech_idle.set()
+            self.ui.set_state("LISTENING" if self._awake else "SLEEPING")
 
     async def _speak_market_alerts(self):
         while True:
@@ -4383,7 +4575,7 @@ class SierraLive:
                     speaking = self._is_speaking
                 recent_user_speech = self._awake and time.monotonic() - self._last_user_speech < 2
                 audio = self.audio_in_queue
-                if not (speaking or self._tts_player.is_playing or recent_user_speech
+                if not (speaking or self._market_speech_playing or self._tts_player.is_playing or recent_user_speech
                         or (audio is not None and not audio.empty())):
                     break
                 await asyncio.sleep(0.25)
@@ -4430,17 +4622,16 @@ class SierraLive:
                 write_chunks(stream)
 
     async def _run_timed_reminders(self):
+        await asyncio.to_thread(self._sync_reminders)
         while True:
             try:
                 for row in await asyncio.to_thread(reminders.due_now):
                     if engine := getattr(self, "_awareness", None):
                         engine.observe_deadline(row["id"], row["due"])
                     message = row["message"]
-                    await self._deliver_desktop_alert(
-                        "Sierra Reminder", message,
-                        f"{message}\nScheduled for {reminders.local_time(row['due'])}.",
-                        f"Reminder. {message}",
-                    )
+                    self.activity.post(f"reminder:{row['id']}", "Sierra Reminder",
+                                       f"{message} · Scheduled for {reminders.local_time(row['due'])}",
+                                       f"Reminder. {message}", priority=2)
                     await asyncio.to_thread(reminders.mark_dispatched, row["id"])
             except Exception as error:
                 self.ui.write_log(f"ERR: Timed reminder delivery — {type(error).__name__}")
@@ -4472,8 +4663,7 @@ class SierraLive:
             await asyncio.sleep(45)
 
     def _show_local_alert(self, title: str, message: str):
-        self.ui.write_log(f"SYS: {title} — {message}")
-        self.ui.notify_local(title, message)
+        self.activity.post(f"local:{time.time_ns()}", title, message)
 
     # ── main loop ───────────────────────────────────────────────────────────
 
@@ -4504,13 +4694,22 @@ class SierraLive:
         self._market_speech_idle.set()
         self._market_speech_playing = False
         self._market_speech_task = asyncio.create_task(self._speak_market_alerts())
+        if hasattr(self, "activity"):
+            self.activity.monitoring_gap("Sierra restarted. Coverage during downtime is unverified.")
+            self._dispatcher = Dispatcher(self)
+            self._delivery_task = asyncio.create_task(self._dispatcher.run())
+            self._coverage_task = asyncio.create_task(self._watch_coverage())
+            self._system_task = asyncio.create_task(self._run_system_monitor())
+            self._topics_task = asyncio.create_task(self._run_background_monitor())
+            await asyncio.to_thread(self._background.recover, self._recover_work)
         self._local_alerts_task = asyncio.create_task(self._run_local_alerts())
         if _platform.system() == "Darwin":
             self._whatsapp_monitor_task = asyncio.create_task(self._run_whatsapp_monitor())
         if _platform.system() == "Darwin":
             self._reminders_task = asyncio.create_task(self._run_timed_reminders())
         self._trading_alerts_task = asyncio.create_task(self._run_trading_alerts())
-        self._trading_intelligence_task = asyncio.create_task(self._run_trading_intelligence())
+        if hasattr(self, "activity"):
+            self._trading_intelligence_task = asyncio.create_task(self._run_trading_intelligence())
         self._price_alerts_task = asyncio.create_task(self._run_price_alerts())
 
         # ── Wire the shared core services to the interface ───────────────────
@@ -4518,7 +4717,7 @@ class SierraLive:
         # trim is invisible without a way to say so. Both are bound once here
         # rather than passed down through every action signature.
         confirm_gate.bind(
-            show = self.ui.show_confirm,
+            show = self._show_approval,
             hide = self.ui.hide_confirm,
             log  = self.ui.write_log,
         )
@@ -4663,8 +4862,6 @@ class SierraLive:
                     tg.create_task(self._listen_audio())
                     tg.create_task(self._receive_audio())
                     tg.create_task(self._play_audio())
-                    tg.create_task(self._run_system_monitor())
-                    tg.create_task(self._run_background_monitor())
                     tg.create_task(self._run_ambient_companion())
                     tg.create_task(self._run_idle_research())
                     tg.create_task(self._run_sleep_watch())
@@ -4808,6 +5005,8 @@ class SierraLive:
                         retry_delay = 3
                 if self._camera_request:
                     self._camera_request[1].cancel()
+                if getattr(self, "continuity", None) and (self._learning_voice_busy or self._learning_typed_request):
+                    self.continuity.interrupt()
                 self.session = None
                 self._learning_typed_request = ""
                 self._learning_voice_busy = False

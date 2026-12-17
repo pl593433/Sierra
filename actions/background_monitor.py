@@ -23,7 +23,9 @@ _BLOCKED = {
 
 def _is_blocked(topic: str) -> bool:
     t = topic.lower()
-    return any(word in t for word in _BLOCKED)
+    return any(word in t for word in _BLOCKED) or bool(re.search(
+        r"\b(?:nifty|banknifty|sensex|fyers|trading|breakout|intrabar|candles?|stock prices?|"
+        r"share prices?|price alerts?|rsi|macd)\b|निफ्टी|सेंसेक्स", t))
 
 
 # ── Slug / hash helpers ────────────────────────────────────────────────────────
@@ -99,7 +101,7 @@ def list_monitors() -> list[str]:
     return [v.get("topic", k) for k, v in _load().items()]
 
 
-def check_all() -> list[str]:
+def check_all(publish=None) -> list[str]:
     """
     Run all pending topic checks (once per day per topic).
     Returns a list of [MONITOR_ALERT] strings — empty if nothing new.
@@ -132,13 +134,11 @@ def check_all() -> list[str]:
                 continue
 
             h = _title_hash(title)
-            monitors[slug]["last_check"] = today
-            changed = True
-
             if h == data.get("last_hash"):
+                monitors[slug]["last_check"] = today
+                changed = True
                 continue                 # same headline as last check — no alert
 
-            monitors[slug]["last_hash"] = h
 
             snippet = top.get("snippet", "")[:150]
             source  = top.get("source", "")
@@ -147,7 +147,12 @@ def check_all() -> list[str]:
                 parts.append(snippet)
             if source:
                 parts.append(f"Source: {source}")
-            alerts.append("\n".join(parts))
+            alert = "\n".join(parts)
+            if publish:
+                publish(topic, alert)
+            monitors[slug].update(last_hash=h, last_check=today)
+            changed = True
+            alerts.append(alert)
             print(f"[Monitor] 🔔 New headline for '{topic}': {title[:60]}")
 
         except Exception as e:

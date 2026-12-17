@@ -1,6 +1,6 @@
 # Background execution
 
-WhatsApp uses an independent serialized lane in Sierra's background task manager. Other lanes can continue concurrently. The manager supports queue priority, delayed eligibility, dependencies, progress, cooperative timeouts and cancellation. Queued tasks can be paused and resumed. Running work stops at the next safe checkpoint, except during an irreversible operation already being committed. Jobs are session-local.
+WhatsApp uses an independent serialized lane in Sierra's background task manager. Other lanes can continue concurrently. The manager supports queue priority, delayed eligibility, dependencies, progress, cooperative timeouts and cancellation. Queued tasks can be paused and resumed. Running work stops at the next safe checkpoint, except during an irreversible operation already being committed. The desktop runtime journals task state and delivery receipts locally. Eligible public research can restart before the final save. Private messaging jobs and unverified external actions require review after interruption. See [continuity and delivery](docs/CONTINUITY_AND_DELIVERY.md).
 
 Background mode reads existing Accessibility controls without app activation, global input or clipboard changes. Hybrid first attempts passive access and switches to the foreground automatically when necessary. Foreground mode uses the visible app directly. Sends require one approval for the exact text and recipient. The operation stops if WhatsApp loses focus. Sierra restores the previous app when appropriate.
 

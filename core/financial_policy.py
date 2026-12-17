@@ -1,6 +1,7 @@
 """Capability gate for finance-related Sierra tool dispatch."""
 import base64
 import binascii
+import math
 import os
 import re
 import unicodedata
@@ -98,6 +99,27 @@ def _forms(text):
         yield unquote(decoded)
 
 
+def _local_alert_request(name, args, request):
+    """Only structured local alert operations. No symbols, URLs, callbacks or broker payloads."""
+    if not isinstance(args, dict) or _BROKER_SECRET.search(request) or _BROKER_TARGET.search(request):
+        return False
+    if re.search(r"\b(?:order[s]?|buy|sell|execute|transfer|withdraw|positions?|credentials?|password|token|otp)\b"
+                 r"|ऑर्डर|खरीद|बेच", request, re.I):
+        return False
+    action = args.get("action")
+    if name == "trading_alerts":
+        return args.keys() <= {"action"} and action in (None, "latest", "history", "status")
+    if name != "price_alerts":
+        return False
+    if action == "status":
+        return set(args) == {"action"}
+    if action == "cancel":
+        return set(args) == {"action", "id"} and type(args["id"]) is int and args["id"] > 0
+    levels = args.keys() - {"action"}
+    return (action == "add" and bool(levels) and levels <= {"above", "below"}
+            and all(type(args[k]) in (int, float) and 0 < args[k] < math.inf for k in levels))
+
+
 def denial(name, parameters, source="", *, plugin=False):
     """Reject identifiable execution intent and non-allowlisted finance pathways."""
     if name == "prog_intelligence" and isinstance(parameters, dict):
@@ -114,7 +136,8 @@ def denial(name, parameters, source="", *, plugin=False):
     if (_DIRECT.search(request) or _BROKER_MUTATION.search(request)) and name not in _READ_TOOLS:
         return DENIED
     if _FINANCE.search(request) and (plugin or name not in _READ_TOOLS):
-        return DENIED
+        if plugin or not _local_alert_request(name, parameters, request):
+            return DENIED
     if name not in _READ_TOOLS or plugin:
         for raw in _strings(parameters):
             for text in _forms(raw):

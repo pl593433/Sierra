@@ -62,9 +62,14 @@ def local_time(epoch):
 
 def describe(row):
     if row["dispatched"] is not None:
-        status = f"notification and voice queued at {local_time(row['dispatched'])}"
+        status = f"handed to the notification queue at {local_time(row['dispatched'])}"
     elif row["due"] <= time.time():
         status = "due, awaiting delivery"
     else:
         status = "scheduled"
     return f"Reminder #{row['id']} · {row['message']} · due {local_time(row['due'])} · {status}"
+
+
+def pending():
+    with database() as db:
+        return db.execute("SELECT * FROM reminders WHERE dispatched IS NULL ORDER BY due").fetchall()

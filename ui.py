@@ -3177,6 +3177,7 @@ class MainWindow(QMainWindow):
     _log_sig        = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
     _task_progress_sig = pyqtSignal(object)
+    _notice_sig = pyqtSignal(object, object)
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
     _trading_refresh_sig = pyqtSignal(str)
     _trading_screen_sig = pyqtSignal(object, object)
@@ -3363,6 +3364,7 @@ class MainWindow(QMainWindow):
         self._update_metrics()
 
         self._log_sig.connect(self._log.append_log)
+        self._notice_sig.connect(self._accept_notice)
         self._local_alert_sig.connect(self._show_local_notification)
         self._state_sig.connect(self._apply_state)
         self._content_sig.connect(self._show_content)
@@ -4168,12 +4170,34 @@ class MainWindow(QMainWindow):
         if self._tray_icon is not None and QSystemTrayIcon.supportsMessages():
             self._tray_icon.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 7000)
 
+    def _accept_notice(self, row, receipt):
+        if not receipt.set_running_or_notify_cancel():
+            return
+        try:
+            if row["channel"] == "dashboard":
+                self._log.append_log(f"SYS: {row['title']} · {row['body'][:240]}")
+            elif self._tray_icon is not None and QSystemTrayIcon.supportsMessages():
+                self._show_local_notification(row["title"], row["body"][:240])
+            else:
+                receipt.set_result(False)
+                return
+            receipt.set_result(True)
+        except Exception as error:
+            receipt.set_exception(error)
+
+    def _open_activity(self):
+        from ui_activity import ActivityDialog
+        ActivityDialog(self, self.activity_runtime).show()
+
     def _open_alert_settings(self):
         from memory.config_manager import get_local_alert, save_local_alert
 
         menu = QMenu(self)
         menu.setFont(QFont("Courier New", 11))
         menu.setStyleSheet(_SETTINGS_MENU)
+        if getattr(self, "activity_runtime", None):
+            menu.addAction("Tasks and alerts…", self._open_activity)
+            menu.addSeparator()
         labels = {"battery": "Low battery", "tasks": "Task completion"}
         if _OS == "Darwin":
             labels["calendar"] = "Apple Calendar (10 min before)"
@@ -6603,6 +6627,20 @@ class SierraUI:
 
     def request_quit(self):
         self._win._quit_sig.emit()
+
+    @property
+    def activity_runtime(self):
+        return getattr(self._win, "activity_runtime", None)
+
+    @activity_runtime.setter
+    def activity_runtime(self, runtime):
+        self._win.activity_runtime = runtime
+
+    def deliver_notice(self, row):
+        from concurrent.futures import Future
+        receipt = Future()
+        self._win._notice_sig.emit(row, receipt)
+        return receipt
 
     def notify_local(self, title: str, message: str):
         self._win._local_alert_sig.emit(title, message)
